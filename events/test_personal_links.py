@@ -30,7 +30,7 @@ class PersonalLinkTests(TestCase):
         registration = Registration.objects.create(event=self.event)
         url = urlsplit(issue_personal_link(registration, self.origin))
 
-        self.assertEqual(url.geturl(), f"{self.origin}/zugang/#{url.fragment}")
+        self.assertEqual(url.geturl(), f"{self.origin}/access/#{url.fragment}")
         self.assertEqual(len(urlsafe_b64decode(url.fragment + "=")), 32)
         link = PersonalLink.objects.get(registration=registration)
         self.assertEqual(link.token_hash, sha256(url.fragment.encode()).hexdigest())

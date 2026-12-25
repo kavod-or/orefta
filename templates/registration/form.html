@@ -7,7 +7,7 @@
   {% if step == 2 %}
     <button class="back" type="submit" form="signup" name="back" formnovalidate>{% translate "Back" %}</button>
   {% else %}
-    <a href="{% url 'event_landing' event.pk %}">{% translate "Back" %}</a>
+    <a href="{% url 'event_landing' event.public_id %}">{% translate "Back" %}</a>
   {% endif %}
 {% endblock %}
 

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 from .models import Event, EventPhase
 
@@ -52,7 +52,7 @@ class EventTests(TestCase):
         )
 
 
-class EventTimeZoneTests(SimpleTestCase):
+class EventTimeZoneTests(TestCase):
     def test_berlin_winter_and_summer_times_round_trip(self):
         event = Event()
         for month, utc_hour in ((1, 17), (7, 16)):
@@ -82,7 +82,7 @@ class EventTimeZoneTests(SimpleTestCase):
                     Event().to_utc(local_time)
 
 
-class EventScheduleTests(SimpleTestCase):
+class EventScheduleTests(TestCase):
     def setUp(self):
         self.event = Event(
             title="Christmas 2027",

@@ -7,7 +7,7 @@
     {% for event, start_time in choices %}
       <div class="choice">
         <p>{{ start_time }}</p>
-        <a class="button" href="{% url 'event_landing' event.pk %}">{{ event.title }}</a>
+        <a class="button" href="{% url 'event_landing' event.public_id %}">{{ event.title }}</a>
       </div>
     {% endfor %}
   {% elif closed %}

@@ -20,7 +20,7 @@ def issue_personal_link(registration, origin):
         registration=registration,
         token_hash=sha256(token.encode()).hexdigest(),
     )
-    return f"{origin.rstrip('/')}/zugang/#{token}"
+    return f"{origin.rstrip('/')}/access/#{token}"
 
 
 def active_link(**lookup):

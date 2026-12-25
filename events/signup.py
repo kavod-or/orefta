@@ -66,7 +66,7 @@ def home(request):
 @never_cache
 @require_GET
 def landing(request, event_id):
-    event = get_object_or_404(Event, pk=event_id)
+    event = get_object_or_404(Event, public_id=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
     return role_selection(request, event)
@@ -84,7 +84,7 @@ def save_host(event, contact, venue):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters()
 def host(request, event_id):
-    event = get_object_or_404(Event, pk=event_id)
+    event = get_object_or_404(Event, public_id=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
 
@@ -121,7 +121,7 @@ def host(request, event_id):
 @never_cache
 @require_GET
 def guest(request, event_id):
-    event = get_object_or_404(Event, pk=event_id)
+    event = get_object_or_404(Event, public_id=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
     return render(request, "registration/form.html", {

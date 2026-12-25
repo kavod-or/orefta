@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -34,6 +35,7 @@ class EventPhase(StrEnum):
 
 
 class Event(models.Model):
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     title = models.CharField(_("Title"), max_length=200)
     time_zone = models.CharField(
         _("Time zone"),

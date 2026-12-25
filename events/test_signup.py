@@ -13,7 +13,17 @@ class SignupTests(TestCase):
         self.clock = self.enterContext(patch("django.utils.timezone.now"))
         self.clock.return_value = datetime(2027, 11, 1, tzinfo=UTC)
         self.event = create_event()
-        self.landing = reverse("event_landing", args=[self.event.pk])
+        self.landing = reverse("event_landing", args=[self.event.public_id])
+
+    def test_english_urls_use_random_public_ids_only(self):
+        other = create_event()
+        self.assertEqual(self.event.public_id.version, 4)
+        self.assertNotEqual(other.public_id, self.event.public_id)
+        self.assertEqual(self.landing, f"/event/{self.event.public_id}/")
+        for route, suffix in (("host_signup", "host/"), ("guest_signup", "guest/")):
+            self.assertEqual(reverse(route, args=[self.event.public_id]), self.landing + suffix)
+        for url in (f"/feier/{self.event.pk}/", f"/event/{self.event.pk}/", "/event/2/host/"):
+            self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_single_event_opens_role_selection_and_both_contact_forms(self):
         for url in (reverse("home"), self.landing):
@@ -25,7 +35,7 @@ class SignupTests(TestCase):
                 ("host_signup", "Ich möchte Gäste einladen", "Gäste einladen"),
                 ("guest_signup", "Ich möchte zu Gast sein", "Als Gast anmelden"),
             ):
-                target = reverse(route, args=[self.event.pk])
+                target = reverse(route, args=[self.event.public_id])
                 self.assertContains(response, f'href="{target}">{label}</a>')
                 form = self.client.get(target)
                 self.assertContains(form, f"<h1>{title}</h1>")
@@ -42,7 +52,7 @@ class SignupTests(TestCase):
         self.assertContains(response, "Wähle eine Feier")
         self.assertContains(response, "24. Dezember 2027, 12:00")
         for event in (self.event, other):
-            url = reverse("event_landing", args=[event.pk])
+            url = reverse("event_landing", args=[event.public_id])
             self.assertContains(response, f'href="{url}">{event.title}</a>')
         self.assertNotContains(self.client.get(self.landing), other.title)
 
@@ -50,7 +60,7 @@ class SignupTests(TestCase):
         self.clock.return_value = self.event.registration_deadline
         self.assertNotContains(self.client.get(reverse("home")), self.event.title)
         for route in ("event_landing", "host_signup", "guest_signup"):
-            response = self.client.get(reverse(route, args=[self.event.pk]))
+            response = self.client.get(reverse(route, args=[self.event.public_id]))
             self.assertContains(response, "Die Anmeldung für diese Feier ist geschlossen.")
             self.assertNotContains(response, "<form")
 
@@ -66,7 +76,7 @@ class SignupTests(TestCase):
         self.assertContains(self.client.get(self.landing), "geschlossen")
 
     def test_host_can_correct_capacity_and_keep_both_steps(self):
-        url = reverse("host_signup", args=[self.event.pk])
+        url = reverse("host_signup", args=[self.event.public_id])
         contact = {
             "first_name": "Lea", "last_name": "Weber",
             "email": "lea@example.org", "mobile": "0157 00000000",
@@ -110,7 +120,7 @@ class SignupTests(TestCase):
             self.assertEqual(getattr(host, key), value)
 
     def test_host_requires_valid_contact_and_address_and_allows_large_capacity(self):
-        url = reverse("host_signup", args=[self.event.pk])
+        url = reverse("host_signup", args=[self.event.public_id])
         data = {
             "first_name": "Lea", "last_name": "Weber", "mobile": "0157 00000000",
             "email": "lea@example.org", "address": "Beispielstraße 1, 12345 Musterstadt",

@@ -35,23 +35,26 @@ class AccessTests(TestCase):
         return urlsplit(issue_personal_link(registration, "https://example.org")).fragment
 
     def open_link(self, client, token):
-        return client.post("/zugang/", {"token": token}, secure=True)
+        return client.post("/access/", {"token": token}, secure=True)
 
     def session_for(self, client):
         return SessionStore(session_key=client.cookies[COOKIE_NAME].value)
+
+    def test_previous_personal_links_redirect_to_the_english_access_url(self):
+        self.assertRedirects(self.client.get("/zugang/"), "/access/")
 
     def test_two_devices_get_distinct_secure_sessions_for_the_same_link(self):
         devices = [Client(), Client()]
         for device in devices:
             response = self.open_link(device, self.first_token)
-            self.assertRedirects(response, "/anmeldung/", fetch_redirect_response=False)
+            self.assertRedirects(response, "/registration/", fetch_redirect_response=False)
             cookie = response.cookies[COOKIE_NAME]
             self.assertTrue(cookie["secure"])
             self.assertTrue(cookie["httponly"])
             self.assertEqual(cookie["samesite"], "Lax")
             self.assertNotIn(self.first_token, cookie.value)
             self.assertEqual(self.session_for(device)["link_id"], self.first.personallink.pk)
-            self.assertContains(device.get("/anmeldung/", secure=True), self.event.title)
+            self.assertContains(device.get("/registration/", secure=True), self.event.title)
         self.assertNotEqual(devices[0].cookies[COOKIE_NAME], devices[1].cookies[COOKIE_NAME])
 
     def test_session_denies_direct_requests_for_another_registration(self):
@@ -64,16 +67,16 @@ class AccessTests(TestCase):
         self.open_link(self.client, self.first_token)
         other_client = Client()
         self.open_link(other_client, self.second_token)
-        self.assertContains(other_client.get("/anmeldung/", secure=True), other_event.title)
+        self.assertContains(other_client.get("/registration/", secure=True), other_event.title)
 
         response = self.client.get(
-            "/anmeldung/", {"registration_id": self.second.pk}, secure=True
+            "/registration/", {"registration_id": self.second.pk}, secure=True
         )
         self.assertNotContains(response, other_event.title, status_code=403)
-        response = self.client.get(f"/anmeldung/{self.second.pk}/", secure=True)
+        response = self.client.get(f"/registration/{self.second.pk}/", secure=True)
         self.assertNotContains(response, other_event.title, status_code=404)
 
-        response = self.client.get("/anmeldung/", secure=True)
+        response = self.client.get("/registration/", secure=True)
         self.assertContains(response, self.event.title)
         self.assertNotContains(response, other_event.title)
 
@@ -84,10 +87,10 @@ class AccessTests(TestCase):
         self.assertNotContains(response, self.second_token)
         self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
         choice = {"switch_id": response.context["switch_id"], "choice": "cancel"}
-        self.client.post("/zugang/", choice, secure=True)
+        self.client.post("/access/", choice, secure=True)
         self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
         choice["choice"] = "switch"
-        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.client.post("/access/", choice, secure=True).status_code, 403)
 
     def test_confirm_switch_rotates_the_session_and_rejects_stale_confirmation(self):
         self.open_link(self.client, self.first_token)
@@ -95,15 +98,15 @@ class AccessTests(TestCase):
         stale = self.open_link(self.client, self.second_token)
         current = self.open_link(self.client, self.second_token)
         choice = {"switch_id": stale.context["switch_id"], "choice": "switch"}
-        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.client.post("/access/", choice, secure=True).status_code, 403)
         choice["switch_id"] = current.context["switch_id"]
-        response = self.client.post("/zugang/", choice, secure=True)
-        self.assertRedirects(response, "/anmeldung/", fetch_redirect_response=False)
+        response = self.client.post("/access/", choice, secure=True)
+        self.assertRedirects(response, "/registration/", fetch_redirect_response=False)
         self.assertEqual(self.session_for(self.client)["link_id"], self.second.personallink.pk)
         self.assertFalse(previous.exists(previous.session_key))
 
     def test_invalid_token_does_not_replace_an_existing_session(self):
-        self.assertEqual(self.client.get("/anmeldung/").status_code, 403)
+        self.assertEqual(self.client.get("/registration/").status_code, 403)
         self.open_link(self.client, self.first_token)
         response = self.open_link(self.client, self.first_token + "x")
         self.assertContains(response, "Dieser Link ist ungültig.", status_code=403)
@@ -121,13 +124,13 @@ class AccessTests(TestCase):
 
     def test_exchange_requires_csrf_protection(self):
         client = Client(enforce_csrf_checks=True)
-        response = client.get("/zugang/", secure=True)
+        response = client.get("/access/", secure=True)
         self.assertContains(response, "events/access.js")
         self.assertEqual(response.headers["Referrer-Policy"], "same-origin")
         self.assertContains(response, '<meta name="referrer" content="same-origin">')
         self.assertEqual(self.open_link(client, self.first_token).status_code, 403)
         response = client.post(
-            "/zugang/",
+            "/access/",
             {"token": self.first_token, "csrfmiddlewaretoken": client.cookies["csrftoken"].value},
             secure=True,
             HTTP_ORIGIN="https://testserver",
@@ -144,9 +147,9 @@ class AccessTests(TestCase):
 
         restarted = Client()
         restarted.cookies[COOKIE_NAME] = cookie.value
-        self.assertEqual(restarted.get("/anmeldung/", secure=True).status_code, 200)
+        self.assertEqual(restarted.get("/registration/", secure=True).status_code, 200)
         self.clock.return_value = cutoff
-        self.assertEqual(restarted.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(restarted.get("/registration/", secure=True).status_code, 403)
         self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
 
     def test_cutoff_uses_local_calendar_date_and_offset_after_clock_change(self):
@@ -165,7 +168,7 @@ class AccessTests(TestCase):
         response = self.open_link(self.client, self.second_token)
         self.clock.return_value = earlier.access_expires_at
         choice = {"switch_id": response.context["switch_id"], "choice": "switch"}
-        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.client.post("/access/", choice, secure=True).status_code, 403)
         self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
 
     def test_existing_session_respects_an_earlier_cutoff_after_rescheduling(self):
@@ -173,7 +176,7 @@ class AccessTests(TestCase):
         self.event.starts_at -= timedelta(days=1)
         self.event.save()
         self.clock.return_value = self.event.access_expires_at
-        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(self.client.get("/registration/", secure=True).status_code, 403)
 
     def link_admin(self, can_revoke=True):
         staff = get_user_model().objects.create_user(username="organizer", is_staff=True)
@@ -201,7 +204,7 @@ class AccessTests(TestCase):
         devices = [Client(), Client()]
         for device in devices:
             self.open_link(device, self.first_token)
-            self.assertEqual(device.get("/anmeldung/", secure=True).status_code, 200)
+            self.assertEqual(device.get("/registration/", secure=True).status_code, 200)
         self.open_link(self.client, self.second_token)
 
         response = admin.get(listing)
@@ -223,9 +226,9 @@ class AccessTests(TestCase):
         self.assertContains(admin.get(listing), "Gesperrt")
         self.assertNotContains(admin.get(listing), url)
         for device in devices:
-            self.assertEqual(device.get("/anmeldung/", secure=True).status_code, 403)
+            self.assertEqual(device.get("/registration/", secure=True).status_code, 403)
         self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
-        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 200)
+        self.assertEqual(self.client.get("/registration/", secure=True).status_code, 200)
         self.assertTrue(Registration.objects.filter(pk=self.first.pk).exists())
 
     def test_link_viewer_cannot_revoke_or_edit_a_link(self):
@@ -251,7 +254,7 @@ class AccessTests(TestCase):
             admin.get(url)
             admin.post(url, {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value})
         choice = {"switch_id": pending.context["switch_id"], "choice": "switch"}
-        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.client.post("/access/", choice, secure=True).status_code, 403)
         self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
         deliver_pending_emails(self.clock.return_value)
         job.refresh_from_db()
@@ -288,11 +291,11 @@ class AccessTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [job.recipient])
         replacement = urlsplit(mail.outbox[0].body.splitlines()[-1])
-        self.assertEqual(replacement.geturl().split("#")[0], "https://orefta.example.org/zugang/")
-        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(replacement.geturl().split("#")[0], "https://orefta.example.org/access/")
+        self.assertEqual(self.client.get("/registration/", secure=True).status_code, 403)
         self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
         self.assertEqual(self.open_link(self.client, replacement.fragment).status_code, 302)
-        self.assertContains(self.client.get("/anmeldung/", secure=True), self.event.title)
+        self.assertContains(self.client.get("/registration/", secure=True), self.event.title)
 
     def test_missing_or_changed_recipient_prevents_replacement(self):
         admin = self.link_admin()
@@ -368,7 +371,7 @@ class AccessTests(TestCase):
         self.open_link(self.client, self.second_token)
         response = self.open_link(self.client, self.first_token)
         choice = {"switch_id": response.context["switch_id"], "choice": "cancel"}
-        self.client.post("/zugang/", choice, secure=True)
+        self.client.post("/access/", choice, secure=True)
         self.assertCountEqual(Registration.objects.eligible_for_draw(self.event), [self.second])
 
     def test_rescheduling_a_completed_deadline_cannot_reopen_confirmation(self):

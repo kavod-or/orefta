@@ -9,11 +9,11 @@
   </div>
   <section class="choice">
     <p>{% translate "You have room for guests in your home." %}</p>
-    <a class="button" href="{% url 'host_signup' event.pk %}">{% translate "I want to invite guests" %}</a>
+    <a class="button" href="{% url 'host_signup' event.public_id %}">{% translate "I want to invite guests" %}</a>
   </section>
   <section class="choice">
     <p>{% translate "You are coming alone or with others." %}</p>
-    <a class="button" href="{% url 'guest_signup' event.pk %}">{% translate "I want to be a guest" %}</a>
+    <a class="button" href="{% url 'guest_signup' event.public_id %}">{% translate "I want to be a guest" %}</a>
   </section>
   <small>{% blocktranslate %}Register by {{ deadline }}{% endblocktranslate %}</small>
 {% endblock %}
