@@ -37,3 +37,33 @@ msgstr "Der Treffpunkt muss nach Ablauf der Frist für die Aufgabenverteilung be
 
 msgid "The celebration must start after the destination announcement."
 msgstr "Die Feier muss nach der Bekanntgabe des Treffpunkts beginnen."
+
+msgid "Security key"
+msgstr "Sicherheitsschlüssel"
+
+msgid "Check your security key and try again."
+msgstr "Prüfe deinen Sicherheitsschlüssel und versuche es erneut."
+
+msgid "One-time enrollment code"
+msgstr "Einmaliger Registrierungscode"
+
+msgid "Register key"
+msgstr "Schlüssel registrieren"
+
+msgid "Sign in with security key"
+msgstr "Mit Sicherheitsschlüssel anmelden"
+
+msgid "Use a registered key"
+msgstr "Registrierten Schlüssel verwenden"
+
+msgid "Register another key"
+msgstr "Weiteren Schlüssel registrieren"
+
+msgid "Open the admin site at the configured address."
+msgstr "Öffne den Adminbereich unter der eingerichteten Adresse."
+
+msgid "The security key could not be verified. Try again."
+msgstr "Der Sicherheitsschlüssel konnte nicht bestätigt werden. Versuche es erneut."
+
+msgid "The request expired. Try again."
+msgstr "Die Anfrage ist abgelaufen. Versuche es erneut."

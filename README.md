@@ -32,7 +32,9 @@ Stop the services with `docker compose down`. This preserves the database volume
 
 ## Local admin access
 
-Use a dedicated staff account for [Django admin](http://127.0.0.1:8000/admin/). On a fresh database, create the account once after migrations. Replace `organizer` with the chosen username in both commands. The first command creates an account with no usable password.
+Use `http://localhost:8000/admin/` consistently for WebAuthn. The browser binds the keys to this hostname. When deploying to a different HTTPS domain, configure the exact origin and RP ID and enroll the keys again.
+
+Use a dedicated staff account for [Django admin](http://localhost:8000/admin/). On a fresh database, create the account once after migrations. Replace `organizer` with the chosen username in both commands. The first command creates an account with no usable password.
 
 ```sh
 docker compose exec web python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_user(username='organizer', is_staff=True)"
@@ -40,3 +42,13 @@ docker compose exec web python manage.py changepassword organizer
 ```
 
 For an existing account, run only the second command. Set the password at the interactive prompt. The account has no user or group management permissions. Event permissions will be added when the event admin is registered.
+
+
+### Register two security keys
+
+1. Set the account password as described above. Sign in at [localhost](http://localhost:8000/admin/) with that password.
+2. Run `docker compose exec web python manage.py admin_keys organizer --enroll` locally. Replace `organizer` with the staff username. Enter the single-use code in the browser within ten minutes, select the registration button and touch the first key.
+3. Choose “Weiteren Schlüssel registrieren” and repeat with a fresh code and the second key. Each new code replaces any unused one.
+4. Sign in with each key separately. Only one registered key is required per login.
+
+List registrations by ID and creation time with `docker compose exec web python manage.py admin_keys organizer`. To remove one local test registration, run `docker compose exec web python manage.py admin_keys organizer --delete KEY_ID`, substituting the numeric ID. This revokes admin access for sessions verified with that key. The command affects only Orefta's local database. Removing the last key requires a new enrollment before the next admin login.

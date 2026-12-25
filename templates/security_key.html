@@ -1,0 +1,37 @@
+{% load i18n static %}
+{% get_current_language as LANGUAGE_CODE %}
+<!doctype html>
+<html lang="{{ LANGUAGE_CODE }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Orefta – {% translate "Security key" %}</title>
+    <script defer src="{% static 'security/key.js' %}"></script>
+  </head>
+  <body>
+    <main>
+      <h1>{% translate "Security key" %}</h1>
+      {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+      <p id="key-error" role="alert" hidden>{% translate "Check your security key and try again." %}</p>
+      {{ options|json_script:"key-options" }}
+      <form method="post" id="security-key" data-enrolling="{{ enrolling|yesno:'true,false' }}">
+        {% csrf_token %}
+        <input type="hidden" name="credential">
+        {% if enrolling %}
+          <label for="code">{% translate "One-time enrollment code" %}</label>
+          <input type="password" id="code" name="code" autocomplete="off" required>
+          <button type="submit">{% translate "Register key" %}</button>
+        {% else %}
+          <button type="submit">{% translate "Sign in with security key" %}</button>
+        {% endif %}
+      </form>
+      {% if has_keys %}
+        {% if enrolling %}
+          <a href="{% url 'security_key' %}">{% translate "Use a registered key" %}</a>
+        {% else %}
+          <a href="?enroll=1">{% translate "Register another key" %}</a>
+        {% endif %}
+      {% endif %}
+    </main>
+  </body>
+</html>

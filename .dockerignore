@@ -5,6 +5,8 @@
 !config/**
 !events/
 !events/**
+!security/
+!security/**
 !templates/
 !templates/**
 !locale/
