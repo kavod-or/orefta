@@ -77,21 +77,24 @@ class Event(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    def phase_transitions(self):
+        return (
+            (self.registration_deadline, EventPhase.TASK_ALLOCATION),
+            (self.task_deadline, EventPhase.AWAITING_ANNOUNCEMENT),
+            (self.announcement_at, EventPhase.DESTINATION_ANNOUNCEMENT),
+            (self.starts_at, EventPhase.CELEBRATION),
+        )
+
     def phase_at(self, timestamp):
         """Return the scheduled phase at a timezone-aware instant."""
         if timezone.is_naive(timestamp):
             raise ValueError("A timezone-aware timestamp is required.")
 
         instant = timestamp.astimezone(UTC)
-        if instant < self.registration_deadline:
-            return EventPhase.REGISTRATION
-        if instant < self.task_deadline:
-            return EventPhase.TASK_ALLOCATION
-        if instant < self.announcement_at:
-            return EventPhase.AWAITING_ANNOUNCEMENT
-        if instant < self.starts_at:
-            return EventPhase.DESTINATION_ANNOUNCEMENT
-        return EventPhase.CELEBRATION
+        for deadline, phase in reversed(self.phase_transitions()):
+            if deadline <= instant:
+                return phase
+        return EventPhase.REGISTRATION
 
     def to_utc(self, local_time):
         # Django rejects ambiguous and nonexistent times during clock changes.

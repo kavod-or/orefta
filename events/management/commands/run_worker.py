@@ -4,10 +4,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from events.models import Event
+from events.worker import due_deadlines
 
 
 class Command(BaseCommand):
-    help = "Run one worker cycle and report the scheduled phase of each event."
+    help = "Report event phases and due deadlines in a single worker cycle."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -34,3 +35,11 @@ class Command(BaseCommand):
         for event in events:
             self.stdout.write(f"Event {event.pk}: {event.phase_at(instant)}")
         self.stdout.write(f"Events checked: {len(events)}")
+
+        deadlines = due_deadlines(events, instant)
+        for deadline in deadlines:
+            self.stdout.write(
+                f"Due {deadline.scheduled_at.isoformat()}: "
+                f"event {deadline.event_id}, {deadline.phase}"
+            )
+        self.stdout.write(f"Deadlines due: {len(deadlines)}")
