@@ -28,3 +28,12 @@ msgstr "Beginn der Feier"
 
 msgid "Enter a valid time zone, such as Europe/Berlin."
 msgstr "Gib eine gültige Zeitzone ein, zum Beispiel Europe/Berlin."
+
+msgid "The task deadline must be after the registration deadline."
+msgstr "Die Frist für die Aufgabenverteilung muss nach dem Anmeldeschluss liegen."
+
+msgid "The destination announcement must be after the task deadline."
+msgstr "Der Treffpunkt muss nach Ablauf der Frist für die Aufgabenverteilung bekannt gegeben werden."
+
+msgid "The celebration must start after the destination announcement."
+msgstr "Die Feier muss nach der Bekanntgabe des Treffpunkts beginnen."

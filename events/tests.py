@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
@@ -80,3 +80,58 @@ class EventTimeZoneTests(SimpleTestCase):
             with self.subTest(local_time=local_time):
                 with self.assertRaises(ValidationError):
                     Event().to_utc(local_time)
+
+
+class EventScheduleTests(SimpleTestCase):
+    def setUp(self):
+        self.event = Event(
+            title="Christmas 2027",
+            registration_deadline=datetime(2027, 12, 1, 17, tzinfo=UTC),
+            task_deadline=datetime(2027, 12, 10, 17, tzinfo=UTC),
+            announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
+            starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
+        )
+
+    def test_strictly_increasing_schedule_is_valid(self):
+        self.event.full_clean()
+
+    def test_equal_or_reversed_times_show_german_errors_on_the_later_field(self):
+        cases = (
+            (
+                "task_deadline",
+                self.event.registration_deadline,
+                "Die Frist für die Aufgabenverteilung muss nach dem Anmeldeschluss liegen.",
+            ),
+            (
+                "announcement_at",
+                self.event.task_deadline,
+                "Der Treffpunkt muss nach Ablauf der Frist für die Aufgabenverteilung "
+                "bekannt gegeben werden.",
+            ),
+            (
+                "starts_at",
+                self.event.announcement_at,
+                "Die Feier muss nach der Bekanntgabe des Treffpunkts beginnen.",
+            ),
+        )
+        for field, previous, message in cases:
+            original = getattr(self.event, field)
+            for offset in (timedelta(0), timedelta(minutes=1)):
+                with self.subTest(field=field, offset=offset):
+                    setattr(self.event, field, previous - offset)
+                    with self.assertRaises(ValidationError) as error:
+                        self.event.full_clean()
+                    self.assertEqual(error.exception.message_dict, {field: [message]})
+            setattr(self.event, field, original)
+
+    def test_reports_all_conflicts_at_once(self):
+        self.event.task_deadline = self.event.registration_deadline
+        self.event.announcement_at = self.event.registration_deadline
+        self.event.starts_at = self.event.registration_deadline
+
+        with self.assertRaises(ValidationError) as error:
+            self.event.full_clean()
+        self.assertEqual(
+            set(error.exception.message_dict),
+            {"task_deadline", "announcement_at", "starts_at"},
+        )

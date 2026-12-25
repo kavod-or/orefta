@@ -35,6 +35,35 @@ class Event(models.Model):
     announcement_at = models.DateTimeField(_("Destination announcement"))
     starts_at = models.DateTimeField(_("Start of the celebration"))
 
+    def clean(self):
+        super().clean()
+        errors = {}
+        for field, earlier, later, message in (
+            (
+                "task_deadline",
+                self.registration_deadline,
+                self.task_deadline,
+                _("The task deadline must be after the registration deadline."),
+            ),
+            (
+                "announcement_at",
+                self.task_deadline,
+                self.announcement_at,
+                _("The destination announcement must be after the task deadline."),
+            ),
+            (
+                "starts_at",
+                self.announcement_at,
+                self.starts_at,
+                _("The celebration must start after the destination announcement."),
+            ),
+        ):
+            if earlier is not None and later is not None and later <= earlier:
+                errors[field] = ValidationError(message, code="invalid_order")
+
+        if errors:
+            raise ValidationError(errors)
+
     def to_utc(self, local_time):
         # Django rejects ambiguous and nonexistent times during clock changes.
         with timezone.override(get_time_zone(self.time_zone)):
