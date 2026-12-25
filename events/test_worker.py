@@ -1,9 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email import policy
 from email.parser import BytesParser
 from io import StringIO
 from pathlib import Path
+from smtplib import SMTPRecipientsRefused, SMTPResponseException
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
@@ -172,17 +173,75 @@ class EmailJobTests(TestCase):
         self.assertEqual(job.attempts, 1)
         self.assertIsNotNone(job.sent_at)
 
-    def test_failed_delivery_records_attempt_and_keeps_stable_message_id(self):
+    def run_delivery_at(self, instant):
+        call_command("run_worker", "--at", instant.isoformat(), stdout=StringIO())
+
+    def test_transient_failure_retries_at_the_scheduled_time(self):
         complete_deadline(self.deadline, recipients=[self.recipient])
         job = EmailJob.objects.get()
         original_id = registration_closed_message(job).extra_headers["Message-ID"]
-        with patch("events.email_delivery.EmailMessage.send", side_effect=OSError):
-            call_command("run_worker", "--at", "2027-12-01T17:00:00Z", stdout=StringIO())
+        start = self.event.registration_deadline
+        refusal = SMTPRecipientsRefused({self.recipient.email: (450, b"Try later")})
+
+        with patch("events.email_delivery.EmailMessage.send", side_effect=[refusal, 1]) as send:
+            self.run_delivery_at(start)
+            job.refresh_from_db()
+            self.assertEqual(job.status, EmailJob.Status.PENDING)
+            self.assertEqual(job.next_attempt_at, start + timedelta(minutes=1))
+            self.assertIsNone(job.sent_at)
+            self.run_delivery_at(start + timedelta(seconds=59))
+            self.assertEqual(send.call_count, 1)
+            self.run_delivery_at(start + timedelta(minutes=1))
+            self.assertEqual(send.call_count, 2)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, EmailJob.Status.SENT)
+        self.assertEqual(job.attempts, 2)
+        self.assertIsNone(job.next_attempt_at)
+        self.assertEqual(registration_closed_message(job).extra_headers["Message-ID"], original_id)
+
+    def test_retries_stop_after_four_attempts(self):
+        complete_deadline(self.deadline, recipients=[self.recipient])
+        job = EmailJob.objects.get()
+        instant = self.event.registration_deadline
+        with patch("events.email_delivery.EmailMessage.send", side_effect=OSError) as send:
+            for attempt, delay in enumerate((1, 5, 15), start=1):
+                self.run_delivery_at(instant)
+                job.refresh_from_db()
+                self.assertEqual(job.attempts, attempt)
+                instant += timedelta(minutes=delay)
+                self.assertEqual(job.next_attempt_at, instant)
+            self.run_delivery_at(instant)
+            self.run_delivery_at(instant + timedelta(hours=1))
+            self.assertEqual(send.call_count, 4)
+
         job.refresh_from_db()
         self.assertEqual(job.status, EmailJob.Status.FAILED)
-        self.assertEqual(job.attempts, 1)
-        self.assertIsNone(job.sent_at)
-        self.assertEqual(registration_closed_message(job).extra_headers["Message-ID"], original_id)
+        self.assertEqual(job.attempts, 4)
+        self.assertIsNone(job.next_attempt_at)
+
+    def test_permanent_rejection_is_not_retried(self):
+        complete_deadline(self.deadline, recipients=[self.recipient])
+        start = self.event.registration_deadline
+        refusal = SMTPRecipientsRefused({self.recipient.email: (550, b"Unknown recipient")})
+        with patch("events.email_delivery.EmailMessage.send", side_effect=refusal) as send:
+            self.run_delivery_at(start)
+            self.run_delivery_at(start + timedelta(hours=1))
+            self.assertEqual(send.call_count, 1)
+
+        job = EmailJob.objects.get()
+        self.assertEqual(job.status, EmailJob.Status.FAILED)
+        self.assertIsNone(job.next_attempt_at)
+
+    def test_server_reply_controls_retry_even_for_oserror_subclasses(self):
+        complete_deadline(self.deadline, recipients=[self.recipient])
+        start = self.event.registration_deadline
+        errors = [SMTPResponseException(421, b"Unavailable"), SMTPResponseException(554, b"Rejected")]
+        with patch("events.email_delivery.EmailMessage.send", side_effect=errors):
+            self.run_delivery_at(start)
+            self.assertEqual(EmailJob.objects.get().next_attempt_at, start + timedelta(minutes=1))
+            self.run_delivery_at(start + timedelta(minutes=1))
+        self.assertEqual(EmailJob.objects.get().status, EmailJob.Status.FAILED)
 
     def test_rollback_removes_both_the_completion_and_its_job(self):
         with transaction.atomic():

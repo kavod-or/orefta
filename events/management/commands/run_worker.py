@@ -48,5 +48,5 @@ class Command(BaseCommand):
                 f"event {deadline.event_id}, {deadline.phase}"
             )
         self.stdout.write(f"Deadlines due: {completed}")
-        sent = deliver_pending_emails()
+        sent = deliver_pending_emails(instant)
         self.stdout.write(f"Emails sent: {sent}")
