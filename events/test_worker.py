@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError, connections
+from django.db import DatabaseError, connections, transaction
 from django.test import TestCase, TransactionTestCase
 
-from .models import CompletedDeadline, Event, EventPhase
-from .worker import complete_deadline, due_deadlines
+from .models import CompletedDeadline, EmailJob, Event, EventPhase
+from .worker import EmailRecipient, complete_deadline, due_deadlines
 
 
 def create_event():
@@ -117,6 +117,42 @@ class WorkerCommandTests(TestCase):
         for value in ("invalid", "2027-12-01T18:00:00"):
             with self.subTest(value=value), self.assertRaises(CommandError):
                 self.run_cycle("--at", value)
+
+
+class EmailJobTests(TestCase):
+    def setUp(self):
+        self.event = create_event()
+        self.deadline, = due_deadlines([self.event], self.event.registration_deadline)
+        self.recipient = EmailRecipient("host@example.org", registration_id=42)
+
+    def test_completion_queues_one_job_without_rendering_the_message(self):
+        self.assertTrue(complete_deadline(self.deadline, recipients=[self.recipient]))
+        self.assertFalse(complete_deadline(self.deadline, recipients=[self.recipient]))
+
+        job = EmailJob.objects.get()
+        self.assertEqual(job.event, self.event)
+        self.assertEqual(job.recipient, self.recipient.email)
+        self.assertEqual(job.trigger, EventPhase.TASK_ALLOCATION)
+        self.assertEqual(job.registration_id, 42)
+        self.assertFalse(hasattr(job, "body"))
+
+    def test_rollback_removes_both_the_completion_and_its_job(self):
+        with transaction.atomic():
+            complete_deadline(self.deadline, recipients=[self.recipient])
+            self.assertTrue(EmailJob.objects.exists())
+            transaction.set_rollback(True)
+
+        self.assertFalse(CompletedDeadline.objects.exists())
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_failed_job_write_leaves_the_deadline_pending(self):
+        with patch.object(EmailJob.objects, "create", side_effect=DatabaseError):
+            with self.assertRaises(DatabaseError):
+                complete_deadline(self.deadline, recipients=[self.recipient])
+
+        self.assertFalse(CompletedDeadline.objects.exists())
+        self.assertTrue(complete_deadline(self.deadline, recipients=[self.recipient]))
+        self.assertEqual(EmailJob.objects.count(), 1)
 
 
 class ConcurrentWorkerTests(TransactionTestCase):

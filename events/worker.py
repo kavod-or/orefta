@@ -3,7 +3,12 @@ from typing import NamedTuple
 
 from django.db import transaction
 
-from .models import CompletedDeadline, Event, EventPhase
+from .models import CompletedDeadline, EmailJob, Event, EventPhase
+
+
+class EmailRecipient(NamedTuple):
+    email: str
+    registration_id: int | None = None
 
 
 class DueDeadline(NamedTuple):
@@ -24,7 +29,7 @@ def due_deadlines(events, instant):
 
 
 @transaction.atomic
-def complete_deadline(deadline):
+def complete_deadline(deadline, *, recipients=()):
     # The event exists before the first completion and provides a shared lock.
     event = Event.objects.select_for_update().filter(pk=deadline.event_id).first()
     if event is None:
@@ -40,4 +45,14 @@ def complete_deadline(deadline):
         phase=deadline.phase,
         defaults={"scheduled_at": deadline.scheduled_at},
     )
-    return created
+    if not created:
+        return False
+
+    for recipient in recipients:
+        EmailJob.objects.create(
+            event=event,
+            recipient=recipient.email,
+            trigger=deadline.phase,
+            registration_id=recipient.registration_id,
+        )
+    return True

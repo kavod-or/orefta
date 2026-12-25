@@ -121,3 +121,12 @@ class CompletedDeadline(models.Model):
                 name="unique_completed_deadline_per_event",
             )
         ]
+
+
+class EmailJob(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    recipient = models.EmailField()
+    trigger = models.CharField(max_length=64)
+    # Registration-specific jobs use this reference to load current details at delivery.
+    registration_id = models.PositiveBigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
