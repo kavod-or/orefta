@@ -1,0 +1,36 @@
+from datetime import UTC, datetime
+
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+
+from events.models import Event
+
+
+class Command(BaseCommand):
+    help = "Run one worker cycle and report the scheduled phase of each event."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--at",
+            help="ISO 8601 timestamp with a time zone offset. Defaults to the current time.",
+        )
+
+    def handle(self, at, **options):
+        if at is None:
+            timestamp = timezone.now()
+        else:
+            try:
+                timestamp = datetime.fromisoformat(at)
+            except ValueError:
+                raise CommandError(
+                    "Use an ISO 8601 timestamp, such as 2027-12-01T18:00:00+01:00."
+                ) from None
+            if timezone.is_naive(timestamp):
+                raise CommandError("The timestamp must include a time zone offset.")
+
+        instant = timestamp.astimezone(UTC)
+        self.stdout.write(f"Worker cycle at {instant.isoformat()}")
+        events = Event.objects.order_by("pk")
+        for event in events:
+            self.stdout.write(f"Event {event.pk}: {event.phase_at(instant)}")
+        self.stdout.write(f"Events checked: {len(events)}")

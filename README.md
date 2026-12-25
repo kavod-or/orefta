@@ -30,6 +30,17 @@ Development emails appear in `local-mail/` as files. The image build compiles th
 
 Stop the services with `docker compose down`. This preserves the database volume. Start them again with `docker compose up -d --wait`.
 
+## Single worker cycle
+
+Run one cycle using the current time or supply an ISO 8601 timestamp with an explicit offset.
+
+```sh
+docker compose exec web python manage.py run_worker
+docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:00
+```
+
+The command reports the scheduled phase of each event and exits. Deadline processing and periodic execution are separate implementation steps.
+
 ## Local admin access
 
 Use `http://localhost:8000/admin/` consistently for WebAuthn. The browser binds the keys to this hostname. When deploying to a different HTTPS domain, configure the exact origin and RP ID and enroll the keys again.
