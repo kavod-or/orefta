@@ -1,11 +1,11 @@
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.urls import reverse
 
 from security.models import SecurityKey
 
 
-class HomePageTests(SimpleTestCase):
+class HomePageTests(TestCase):
     def test_home_page_is_german_for_an_english_browser(self):
         response = self.client.get(reverse("home"), headers={"Accept-Language": "en-US"})
 
