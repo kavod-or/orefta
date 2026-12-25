@@ -3,6 +3,8 @@
 !manage.py
 !config/
 !config/**
+!events/
+!events/**
 !templates/
 !templates/**
 !locale/

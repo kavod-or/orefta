@@ -7,3 +7,21 @@ msgstr ""
 #: templates/home.html
 msgid "Welcome to Orefta."
 msgstr "Willkommen bei Orefta."
+
+msgid "Title"
+msgstr "Titel"
+
+msgid "Time zone"
+msgstr "Zeitzone"
+
+msgid "Registration deadline"
+msgstr "Anmeldeschluss"
+
+msgid "Task deadline"
+msgstr "Frist für die Aufgabenverteilung"
+
+msgid "Destination announcement"
+msgstr "Bekanntgabe des Treffpunkts"
+
+msgid "Start of the celebration"
+msgstr "Beginn der Feier"

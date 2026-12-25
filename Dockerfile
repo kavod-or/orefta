@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY manage.py .
 COPY config/ config/
+COPY events/ events/
 COPY templates/ templates/
 COPY locale/ locale/
 RUN django-admin compilemessages -l de
