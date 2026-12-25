@@ -124,9 +124,17 @@ class CompletedDeadline(models.Model):
 
 
 class EmailJob(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        SENT = "sent"
+        FAILED = "failed"
+
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
     recipient = models.EmailField()
     trigger = models.CharField(max_length=64)
     # Registration-specific jobs use this reference to load current details at delivery.
     registration_id = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
+    attempts = models.PositiveIntegerField(default=0)
+    sent_at = models.DateTimeField(null=True, blank=True)

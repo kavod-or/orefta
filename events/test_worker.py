@@ -1,14 +1,19 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from email import policy
+from email.parser import BytesParser
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connections, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 
+from .email_delivery import registration_closed_message
 from .models import CompletedDeadline, EmailJob, Event, EventPhase
 from .worker import EmailRecipient, complete_deadline, due_deadlines
 
@@ -135,6 +140,49 @@ class EmailJobTests(TestCase):
         self.assertEqual(job.trigger, EventPhase.TASK_ALLOCATION)
         self.assertEqual(job.registration_id, 42)
         self.assertFalse(hasattr(job, "body"))
+
+    def test_worker_delivers_current_details_once_to_the_local_mailbox(self):
+        self.event.task_deadline = datetime(2027, 12, 9, 15, tzinfo=UTC)
+        self.event.save(update_fields=["task_deadline"])
+        complete_deadline(self.deadline, recipients=[self.recipient])
+        job = EmailJob.objects.get()
+        self.event.title = "Weihnachten 2027"
+        self.event.task_deadline = datetime(2027, 12, 10, 17, tzinfo=UTC)
+        self.event.save(update_fields=["title", "task_deadline"])
+
+        with TemporaryDirectory() as mailbox, override_settings(
+            EMAIL_BACKEND="django.core.mail.backends.filebased.EmailBackend",
+            EMAIL_FILE_PATH=mailbox,
+        ):
+            for _ in range(2):
+                call_command("run_worker", "--at", "2027-12-01T17:00:00Z", stdout=StringIO())
+            message_file, = Path(mailbox).iterdir()
+            message = BytesParser(policy=policy.default).parsebytes(message_file.read_bytes())
+
+        self.assertEqual(message["From"], "Orefta <orefta@localhost>")
+        self.assertEqual(message["To"], self.recipient.email)
+        self.assertEqual(message["Message-ID"], f"<orefta-{job.pk}@localhost>")
+        self.assertEqual(message["Subject"], "Orefta – Die Anmeldung für Weihnachten 2027 ist geschlossen")
+        self.assertIn(
+            "Die Aufgabenverteilung läuft bis zum 10. Dezember 2027 um 18:00 Uhr.",
+            message.get_content(),
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.status, EmailJob.Status.SENT)
+        self.assertEqual(job.attempts, 1)
+        self.assertIsNotNone(job.sent_at)
+
+    def test_failed_delivery_records_attempt_and_keeps_stable_message_id(self):
+        complete_deadline(self.deadline, recipients=[self.recipient])
+        job = EmailJob.objects.get()
+        original_id = registration_closed_message(job).extra_headers["Message-ID"]
+        with patch("events.email_delivery.EmailMessage.send", side_effect=OSError):
+            call_command("run_worker", "--at", "2027-12-01T17:00:00Z", stdout=StringIO())
+        job.refresh_from_db()
+        self.assertEqual(job.status, EmailJob.Status.FAILED)
+        self.assertEqual(job.attempts, 1)
+        self.assertIsNone(job.sent_at)
+        self.assertEqual(registration_closed_message(job).extra_headers["Message-ID"], original_id)
 
     def test_rollback_removes_both_the_completion_and_its_job(self):
         with transaction.atomic():

@@ -76,3 +76,9 @@ msgstr "Feiern"
 
 msgid "Times are local to the selected time zone. Changing only the time zone preserves the scheduled instants."
 msgstr "Die Termine gelten in der gewählten Zeitzone. Änderst du nur die Zeitzone, bleiben die Zeitpunkte gleich."
+
+msgid "Orefta – Registration for %(title)s has closed"
+msgstr "Orefta – Die Anmeldung für %(title)s ist geschlossen"
+
+msgid "Task allocation runs until %(date)s at %(time)s."
+msgstr "Die Aufgabenverteilung läuft bis zum %(date)s um %(time)s Uhr."

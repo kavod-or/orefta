@@ -3,12 +3,13 @@ from datetime import UTC, datetime
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from events.email_delivery import deliver_pending_emails
 from events.models import Event
 from events.worker import complete_deadline, due_deadlines
 
 
 class Command(BaseCommand):
-    help = "Record due event transitions in a single worker cycle."
+    help = "Record due transitions and deliver queued emails in a single worker cycle."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -47,3 +48,5 @@ class Command(BaseCommand):
                 f"event {deadline.event_id}, {deadline.phase}"
             )
         self.stdout.write(f"Deadlines due: {completed}")
+        sent = deliver_pending_emails()
+        self.stdout.write(f"Emails sent: {sent}")
