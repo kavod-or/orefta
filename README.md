@@ -29,3 +29,14 @@ Open [Orefta](http://127.0.0.1:8000/). The development server listens on localho
 Development emails appear in `local-mail/` as files. The image build compiles the German translation catalog. Rebuild after changing code, templates or translations.
 
 Stop the services with `docker compose down`. This preserves the database volume. Start them again with `docker compose up -d --wait`.
+
+## Local admin access
+
+Use a dedicated staff account for [Django admin](http://127.0.0.1:8000/admin/). On a fresh database, create the account once after migrations. Replace `organizer` with the chosen username in both commands. The first command creates an account with no usable password.
+
+```sh
+docker compose exec web python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_user(username='organizer', is_staff=True)"
+docker compose exec web python manage.py changepassword organizer
+```
+
+For an existing account, run only the second command. Set the password at the interactive prompt. The account has no user or group management permissions. Event permissions will be added when the event admin is registered.

@@ -1,4 +1,5 @@
-from django.test import SimpleTestCase
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 
@@ -8,3 +9,37 @@ class HomePageTests(SimpleTestCase):
 
         self.assertContains(response, '<html lang="de">')
         self.assertContains(response, "Willkommen bei Orefta.")
+
+
+class AdminAccessTests(TestCase):
+    def test_anonymous_visitor_is_redirected_to_login(self):
+        self.assertRedirects(
+            self.client.get("/admin/"),
+            "/admin/login/?next=/admin/",
+        )
+
+    def test_participant_cannot_access_admin_directly(self):
+        participant = get_user_model().objects.create_user(username="participant")
+        self.client.force_login(participant)
+        self.assertRedirects(
+            self.client.get("/admin/"),
+            "/admin/login/?next=/admin/",
+        )
+
+    def test_inactive_staff_cannot_access_admin(self):
+        staff = get_user_model().objects.create_user(
+            username="inactive", is_staff=True, is_active=False
+        )
+        self.client.force_login(staff)
+        self.assertRedirects(
+            self.client.get("/admin/"),
+            "/admin/login/?next=/admin/",
+        )
+
+    def test_staff_can_enter_admin_but_cannot_manage_users_or_groups(self):
+        staff = get_user_model().objects.create_user(username="organizer", is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
+        for url in ("/admin/auth/user/", "/admin/auth/group/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
