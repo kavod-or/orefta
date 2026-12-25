@@ -44,6 +44,10 @@ class Event(models.Model):
     announcement_at = models.DateTimeField(_("Destination announcement"))
     starts_at = models.DateTimeField(_("Start of the celebration"))
 
+    class Meta:
+        verbose_name = _("Celebration")
+        verbose_name_plural = _("Celebrations")
+
     def clean(self):
         super().clean()
         errors = {}

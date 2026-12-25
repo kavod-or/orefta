@@ -67,3 +67,12 @@ msgstr "Der Sicherheitsschlüssel konnte nicht bestätigt werden. Versuche es er
 
 msgid "The request expired. Try again."
 msgstr "Die Anfrage ist abgelaufen. Versuche es erneut."
+
+msgid "Celebration"
+msgstr "Feier"
+
+msgid "Celebrations"
+msgstr "Feiern"
+
+msgid "Times are local to the selected time zone. Changing only the time zone preserves the scheduled instants."
+msgstr "Die Termine gelten in der gewählten Zeitzone. Änderst du nur die Zeitzone, bleiben die Zeitpunkte gleich."
