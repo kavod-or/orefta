@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Q
-from django.utils import translation
+from django.utils import timezone, translation
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
@@ -51,6 +51,14 @@ def personal_link_message(job):
     with translation.override(settings.LANGUAGE_CODE):
         subject = _("Orefta – Your personal link for %(title)s") % {"title": job.event.title}
         body = _("This link gives access to your entire registration. Keep it private.")
+        cutoff = job.event.registration_cutoff()
+        if registration.email_confirmed_at is None and timezone.now() < cutoff:
+            deadline = job.event.to_local_time(cutoff)
+            instruction = _("Open this link before %(date)s at %(time)s to enter the draw.") % {
+                "date": date_format(deadline, "j. F Y"),
+                "time": deadline.strftime("%H:%M"),
+            }
+            body = f"{instruction}\n\n{body}"
     return build_message(job, subject, f"{body}\n\n{link}")
 
 

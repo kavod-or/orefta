@@ -34,6 +34,7 @@ def open_registration(session, link):
     expires_at = link.registration.event.access_expires_at
     session.set_expiry(expires_at)
     session.cycle_key()
+    link.registration.confirm_email()
     response = redirect("registration")
     response.set_cookie(
         COOKIE_NAME,

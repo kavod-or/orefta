@@ -15,7 +15,7 @@ from django.views.debug import ExceptionReporter
 from security.models import SecurityKey
 
 from .access import COOKIE_NAME
-from .models import EmailJob, Registration
+from .models import CompletedDeadline, EmailJob, EventPhase, Registration
 from .personal_links import issue_personal_link, queue_personal_link, replace_link, revoke_link
 from .email_delivery import deliver_pending_emails
 from .test_worker import create_event
@@ -345,3 +345,47 @@ class AccessTests(TestCase):
                 self.assertNotIn(self.first_token, "".join(logs.output))
                 self.assertFalse(self.first_token in reporter.get_traceback_text())
                 self.assertFalse(self.first_token in response.content.decode())
+
+    def test_only_confirmed_registrations_for_this_event_qualify_for_the_draw(self):
+        other = Registration.objects.create(event=create_event())
+        self.open_link(Client(), self.token_for(other))
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())
+
+        first_open = self.event.registration_deadline - timedelta(seconds=1)
+        self.clock.return_value = first_open
+        self.open_link(self.client, self.first_token)
+        self.clock.return_value = self.event.registration_deadline
+        self.open_link(Client(), self.first_token)
+        self.assertEqual(self.open_link(Client(), self.second_token).status_code, 302)
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertEqual(self.first.email_confirmed_at, first_open)
+        self.assertIsNone(self.second.email_confirmed_at)
+        self.assertCountEqual(Registration.objects.eligible_for_draw(self.event), [self.first])
+
+    def test_invalid_link_and_cancelled_switch_do_not_confirm_email(self):
+        self.open_link(self.client, self.first_token + "invalid")
+        self.open_link(self.client, self.second_token)
+        response = self.open_link(self.client, self.first_token)
+        choice = {"switch_id": response.context["switch_id"], "choice": "cancel"}
+        self.client.post("/zugang/", choice, secure=True)
+        self.assertCountEqual(Registration.objects.eligible_for_draw(self.event), [self.second])
+
+    def test_rescheduling_a_completed_deadline_cannot_reopen_confirmation(self):
+        CompletedDeadline.objects.create(
+            event=self.event, phase=EventPhase.TASK_ALLOCATION,
+            scheduled_at=self.event.registration_deadline,
+        )
+        self.clock.return_value = self.event.registration_deadline + timedelta(hours=1)
+        self.event.registration_deadline += timedelta(days=1)
+        self.event.save()
+        self.open_link(self.client, self.first_token)
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())
+
+    def test_personal_link_email_explains_the_confirmation_deadline(self):
+        registration = Registration.objects.create(event=self.event)
+        queue_personal_link(registration, "contact@example.org", "https://example.org")
+        deliver_pending_emails(self.clock.return_value)
+        self.assertIn("1. Dezember 2027 um 18:00", mail.outbox[0].body)
+        self.assertIn("Auslosung", mail.outbox[0].body)
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())

@@ -96,6 +96,11 @@ class Event(models.Model):
                 return phase
         return EventPhase.REGISTRATION
 
+    def registration_cutoff(self):
+        # A completed deadline stays closed even if the schedule changes.
+        closed = self.completeddeadline_set.filter(phase=EventPhase.TASK_ALLOCATION).first()
+        return closed.scheduled_at if closed else self.registration_deadline
+
     @property
     def access_expires_at(self):
         local_start = self.to_local_time(self.starts_at)
@@ -114,8 +119,26 @@ class Event(models.Model):
         return self.title
 
 
+class RegistrationQuerySet(models.QuerySet):
+    def eligible_for_draw(self, event):
+        return self.filter(event=event, email_confirmed_at__lt=event.registration_cutoff())
+
+
 class Registration(models.Model):
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    email_confirmed_at = models.DateTimeField(null=True, editable=False)
+
+    objects = RegistrationQuerySet.as_manager()
+
+    def confirm_email(self):
+        if self.email_confirmed_at is not None:
+            return
+
+        confirmed_at = timezone.now()
+        if confirmed_at < self.event.registration_cutoff():
+            Registration.objects.filter(pk=self.pk, email_confirmed_at__isnull=True).update(
+                email_confirmed_at=confirmed_at
+            )
 
 
 class PersonalLink(models.Model):

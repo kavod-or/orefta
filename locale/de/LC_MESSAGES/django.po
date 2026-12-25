@@ -190,3 +190,6 @@ msgstr "Der Ersatzlink ist für den Versand vorgemerkt."
 
 msgid "A replacement requires a revoked link, a valid email address and an open access period."
 msgstr "Für einen Ersatzlink muss der Link gesperrt sein, eine gültige E-Mail-Adresse vorliegen und die Zugriffsfrist noch laufen."
+
+msgid "Open this link before %(date)s at %(time)s to enter the draw."
+msgstr "Öffne diesen Link vor dem %(date)s um %(time)s, damit deine Anmeldung bei der Auslosung berücksichtigt wird."
