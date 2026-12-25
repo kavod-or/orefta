@@ -133,6 +133,8 @@ class CompletedDeadline(models.Model):
 
 
 class EmailJob(models.Model):
+    PERSONAL_LINK = "personal_link"
+
     class Status(models.TextChoices):
         PENDING = "pending"
         SENT = "sent"
@@ -148,6 +150,7 @@ class EmailJob(models.Model):
     trigger = models.CharField(max_length=64)
     # Registration-specific jobs use this reference to load current details at delivery.
     registration_id = models.PositiveBigIntegerField(null=True, blank=True)
+    encrypted_link = models.BinaryField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
     attempts = models.PositiveIntegerField(default=0)

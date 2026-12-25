@@ -112,3 +112,12 @@ msgstr "Versuche"
 
 msgid "Failure reason"
 msgstr "Fehlergrund"
+
+msgid "Personal link"
+msgstr "Persönlicher Link"
+
+msgid "Orefta – Your personal link for %(title)s"
+msgstr "Orefta – Dein persönlicher Link für %(title)s"
+
+msgid "This link gives access to your entire registration. Keep it private."
+msgstr "Über diesen Link kannst du deine gesamte Anmeldung einsehen und ändern. Bitte gib ihn nicht weiter."

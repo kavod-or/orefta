@@ -109,6 +109,8 @@ class FailedEmailAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("Trigger"))
     def reason_for_email(self, job):
+        if job.trigger == EmailJob.PERSONAL_LINK:
+            return _("Personal link")
         if job.trigger == EventPhase.TASK_ALLOCATION:
             return _("Registration deadline")
         return job.trigger

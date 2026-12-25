@@ -1,7 +1,11 @@
 import secrets
 from hashlib import sha256
 
-from .models import PersonalLink
+from cryptography.fernet import Fernet
+from django.conf import settings
+from django.db import transaction
+
+from .models import EmailJob, PersonalLink
 
 
 def issue_personal_link(registration, origin):
@@ -19,3 +23,15 @@ def registration_for_token(token):
         token_hash=sha256(token.encode()).hexdigest()
     ).first()
     return link.registration if link else None
+
+
+@transaction.atomic
+def queue_personal_link(registration, recipient, origin):
+    link = issue_personal_link(registration, origin)
+    return EmailJob.objects.create(
+        event=registration.event,
+        recipient=recipient,
+        trigger=EmailJob.PERSONAL_LINK,
+        registration_id=registration.pk,
+        encrypted_link=Fernet(settings.LINK_DELIVERY_KEY).encrypt(link.encode()),
+    )

@@ -6,14 +6,19 @@ Install Docker with Compose. Run the following commands from the repository root
 
 ```sh
 python3 - <<'PY'
+import base64
 import os
 import secrets
 
 with os.fdopen(os.open(".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as env:
     env.write(f"DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\n")
+    key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+    env.write(f"LINK_DELIVERY_KEY={key}\n")
     env.write(f"POSTGRES_PASSWORD={secrets.token_urlsafe(32)}\n")
 PY
 ```
+
+For an existing installation, add `LINK_DELIVERY_KEY` once to `.env` using the same key generation shown above. Keep this key separate from database backups and stable across restarts. Pending personal links require it for delivery.
 
 See `.env.example` for the required variable names. Start the services, apply migrations and run checks.
 

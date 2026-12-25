@@ -2,6 +2,7 @@ from datetime import timedelta
 from email.utils import parseaddr
 from smtplib import SMTPRecipientsRefused, SMTPResponseException
 
+from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
@@ -11,6 +12,7 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
 from .models import EmailJob, EventPhase
+from .personal_links import registration_for_token
 
 
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
@@ -28,6 +30,28 @@ def registration_closed_message(job):
             "time": deadline.strftime("%H:%M"),
         }
 
+    return build_message(job, subject, body)
+
+
+def personal_link_message(job):
+    if not job.encrypted_link:
+        raise ValueError("Missing delivery copy.")
+    link = Fernet(settings.LINK_DELIVERY_KEY).decrypt(bytes(job.encrypted_link)).decode()
+    registration = registration_for_token(link.partition("#")[2])
+    if (
+        not registration
+        or registration.pk != job.registration_id
+        or registration.event_id != job.event_id
+    ):
+        raise ValueError("The link no longer matches the registration.")
+
+    with translation.override(settings.LANGUAGE_CODE):
+        subject = _("Orefta – Your personal link for %(title)s") % {"title": job.event.title}
+        body = _("This link gives access to your entire registration. Keep it private.")
+    return build_message(job, subject, f"{body}\n\n{link}")
+
+
+def build_message(job, subject, body):
     domain = parseaddr(settings.DEFAULT_FROM_EMAIL)[1].split("@")[-1]
     return EmailMessage(
         subject=subject,
@@ -37,11 +61,17 @@ def registration_closed_message(job):
     )
 
 
+MESSAGE_BUILDERS = {
+    EventPhase.TASK_ALLOCATION: registration_closed_message,
+    EmailJob.PERSONAL_LINK: personal_link_message,
+}
+
+
 def ready_jobs(instant):
     return EmailJob.objects.filter(
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=instant),
         status=EmailJob.Status.PENDING,
-        trigger=EventPhase.TASK_ALLOCATION,
+        trigger__in=MESSAGE_BUILDERS,
     )
 
 
@@ -65,8 +95,8 @@ def deliver_job(job_id, instant):
     job.failure_reason = ""
     job.next_attempt_at = None
     try:
-        sent = registration_closed_message(job).send() == 1
-    except (OSError, ValueError) as error:
+        sent = MESSAGE_BUILDERS[job.trigger](job).send() == 1
+    except (OSError, ValueError, InvalidToken) as error:
         sent = False
         if is_temporary_failure(error):
             if job.attempts <= len(RETRY_DELAYS):
@@ -84,10 +114,13 @@ def deliver_job(job_id, instant):
         if not job.failure_reason:
             job.failure_reason = EmailJob.FailureReason.DELIVERY_FAILED
 
+    if job.status != EmailJob.Status.PENDING:
+        job.encrypted_link = None
+
     job.save(
         update_fields=[
             "attempts", "status", "sent_at", "next_attempt_at",
-            "last_attempt_at", "failure_reason",
+            "last_attempt_at", "failure_reason", "encrypted_link",
         ]
     )
     return sent
