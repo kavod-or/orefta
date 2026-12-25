@@ -4,7 +4,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.functions import Floor
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -139,6 +141,34 @@ class Registration(models.Model):
             Registration.objects.filter(pk=self.pk, email_confirmed_at__isnull=True).update(
                 email_confirmed_at=confirmed_at
             )
+
+
+class CapacityField(models.Field):
+    """Use PostgreSQL numeric without a fixed precision and return Python integers."""
+
+    def db_type(self, connection):
+        return "numeric"
+
+    def from_db_value(self, value, expression, connection):
+        return int(value) if value is not None else None
+
+
+class HostRegistration(models.Model):
+    registration = models.OneToOneField(Registration, on_delete=models.CASCADE)
+    first_name = models.TextField()
+    last_name = models.TextField()
+    email = models.EmailField()
+    mobile = models.TextField()
+    address = models.TextField()
+    capacity = CapacityField(validators=[MinValueValidator(1)])
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(capacity__gte=1, capacity=Floor("capacity")),
+                name="host_capacity_positive_integer",
+            )
+        ]
 
 
 class PersonalLink(models.Model):

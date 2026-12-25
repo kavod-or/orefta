@@ -4,7 +4,11 @@
 {% block title %}{{ heading }} · Orefta{% endblock %}
 
 {% block navigation %}
-  <a href="{% url 'event_landing' event.pk %}">{% translate "Back" %}</a>
+  {% if step == 2 %}
+    <button class="back" type="submit" form="signup" name="back" formnovalidate>{% translate "Back" %}</button>
+  {% else %}
+    <a href="{% url 'event_landing' event.pk %}">{% translate "Back" %}</a>
+  {% endif %}
 {% endblock %}
 
 {% block content %}
@@ -24,9 +28,12 @@
   {% if not submit_label %}
     <p>{% translate "Registration is not yet available." %}</p>
   {% endif %}
-  <form method="post">
+  <form method="post" id="signup">
     <fieldset{% if not submit_label %} disabled{% endif %}>
       {% csrf_token %}
+      {% for field in previous_fields %}
+        {{ field.as_hidden }}
+      {% endfor %}
       {{ form.non_field_errors }}
       {% for field in form %}
         {% if field.is_hidden %}
@@ -43,7 +50,7 @@
         {% endif %}
       {% endfor %}
       {% if submit_label %}
-        <button class="button" type="submit">{{ submit_label }}</button>
+        <button class="button" type="submit"{% if step == 2 %} name="finish"{% endif %}>{{ submit_label }}</button>
       {% endif %}
     </fieldset>
   </form>

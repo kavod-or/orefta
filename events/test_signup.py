@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import CompletedDeadline, EventPhase
+from .models import CompletedDeadline, EventPhase, HostRegistration, Registration
 from .test_worker import create_event
 
 
@@ -64,3 +64,62 @@ class SignupTests(TestCase):
         self.event.save()
         self.assertNotContains(self.client.get(reverse("home")), self.event.title)
         self.assertContains(self.client.get(self.landing), "geschlossen")
+
+    def test_host_can_correct_capacity_and_keep_both_steps(self):
+        url = reverse("host_signup", args=[self.event.pk])
+        contact = {
+            "first_name": "Lea", "last_name": "Weber",
+            "email": "lea@example.org", "mobile": "0157 00000000",
+        }
+        address = "Beispielstraße 1, 12345 Musterstadt"
+        first = self.client.get(url)
+        self.assertContains(first, "Schritt 1 von 2")
+        self.assertNotContains(first, "disabled")
+        second = self.client.post(url, contact)
+        self.assertContains(second, "Schritt 2 von 2")
+        self.assertContains(second, 'name="address"')
+        self.assertNotContains(second, 'name="address" type="hidden"')
+        self.assertFalse(Registration.objects.exists())
+
+        data = {**contact, "address": address, "capacity": "0"}
+        for invalid in ("0", "-1", "1.5", "abc", ""):
+            with self.subTest(capacity=invalid):
+                response = self.client.post(url, {**data, "capacity": invalid, "finish": ""})
+                self.assertContains(response, address)
+                self.assertContains(response, contact["email"])
+                self.assertContains(response, 'aria-invalid="true"')
+                if invalid:
+                    self.assertContains(response, f'value="{invalid}"')
+                    self.assertContains(response, "Gib eine ganze Zahl ab 1 ein.")
+                self.assertFalse(Registration.objects.exists())
+
+        back = self.client.post(url, {**data, "back": ""})
+        self.assertContains(back, "Schritt 1 von 2")
+        self.assertContains(back, contact["mobile"])
+        forward = self.client.post(url, data)
+        self.assertContains(forward, address)
+        self.assertContains(forward, 'value="0"')
+
+        saved = self.client.post(url, {**data, "capacity": "1", "finish": ""})
+        self.assertContains(saved, "Deine Anmeldung wurde gespeichert.")
+        host = HostRegistration.objects.get()
+        self.assertEqual(host.registration.event, self.event)
+        self.assertEqual(host.address, address)
+        self.assertEqual(host.capacity, 1)
+        for key, value in contact.items():
+            self.assertEqual(getattr(host, key), value)
+
+    def test_host_requires_valid_contact_and_address_and_allows_large_capacity(self):
+        url = reverse("host_signup", args=[self.event.pk])
+        data = {
+            "first_name": "Lea", "last_name": "Weber", "mobile": "0157 00000000",
+            "email": "lea@example.org", "address": "Beispielstraße 1, 12345 Musterstadt",
+            "capacity": "100000000000000000000", "finish": "",
+        }
+        for field in ("first_name", "last_name", "mobile", "email", "address"):
+            with self.subTest(field=field):
+                response = self.client.post(url, {**data, field: ""})
+                self.assertContains(response, 'aria-invalid="true"')
+                self.assertFalse(Registration.objects.exists())
+        self.client.post(url, data)
+        self.assertEqual(HostRegistration.objects.get().capacity, 100000000000000000000)

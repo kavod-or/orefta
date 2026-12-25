@@ -1,20 +1,39 @@
 from django import forms
+from django.db import transaction
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_GET, require_http_methods
 
-from .models import Event, EventPhase
+from .models import Event, EventPhase, HostRegistration, Registration
 
 
 class ContactForm(forms.Form):
     first_name = forms.CharField(label=_("First name"))
     last_name = forms.CharField(label=_("Last name"))
-    email = forms.EmailField(label=_("Email address"))
+    email = forms.EmailField(label=_("Email address"), max_length=254)
     mobile = forms.CharField(
         label=_("Mobile number"), widget=forms.TextInput(attrs={"type": "tel"})
+    )
+
+
+class VenueForm(forms.Form):
+    address = forms.CharField(
+        label=_("Address"),
+        help_text=_("Street, house number, postal code and town"),
+        widget=forms.Textarea(attrs={"rows": 3, "autocomplete": "street-address"}),
+    )
+    capacity = forms.IntegerField(
+        label=_("How many additional guests can you host?"),
+        min_value=1,
+        widget=forms.TextInput(attrs={"inputmode": "numeric"}),
+        error_messages={
+            "invalid": _("Enter a whole number of at least 1."),
+            "min_value": _("Enter a whole number of at least 1."),
+        },
     )
 
 
@@ -53,26 +72,62 @@ def landing(request, event_id):
     return role_selection(request, event)
 
 
-def contact_page(request, event_id, heading, steps):
+@transaction.atomic
+def save_host(event, contact, venue):
+    registration = Registration.objects.create(event=event)
+    HostRegistration.objects.create(
+        registration=registration, **contact.cleaned_data, **venue.cleaned_data
+    )
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@sensitive_post_parameters()
+def host(request, event_id):
     event = get_object_or_404(Event, pk=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
+
+    contact = ContactForm(request.POST if request.method == "POST" else None)
+    venue = VenueForm(request.POST if "finish" in request.POST else None)
+    if not contact.is_valid() or "back" in request.POST:
+        return render(request, "registration/form.html", {
+            "event": event,
+            "heading": _("Invite guests"),
+            "form": contact,
+            "previous_fields": VenueForm(request.POST) if "address" in request.POST else None,
+            "steps": range(2),
+            "step": 1,
+            "submit_label": _("Continue to your venue"),
+        })
+
+    if "finish" not in request.POST:
+        venue.initial = {key: request.POST.get(key) for key in venue.fields}
+    if venue.is_valid():
+        save_host(event, contact, venue)
+        return render(request, "registration/host_saved.html", {"event": event})
+
     return render(request, "registration/form.html", {
         "event": event,
-        "heading": heading,
-        "form": ContactForm(),
-        "steps": range(steps),
-        "step": 1,
+        "heading": _("Your home"),
+        "form": venue,
+        "previous_fields": contact,
+        "steps": range(2),
+        "step": 2,
+        "submit_label": _("Save registration"),
     })
 
 
 @never_cache
 @require_GET
-def host(request, event_id):
-    return contact_page(request, event_id, _("Invite guests"), 2)
-
-
-@never_cache
-@require_GET
 def guest(request, event_id):
-    return contact_page(request, event_id, _("Register as a guest"), 3)
+    event = get_object_or_404(Event, pk=event_id)
+    if timezone.now() >= event.registration_cutoff():
+        return render(request, "home.html", {"closed": True})
+    return render(request, "registration/form.html", {
+        "event": event,
+        "heading": _("Register as a guest"),
+        "form": ContactForm(),
+        "steps": range(3),
+        "step": 1,
+    })

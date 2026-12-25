@@ -250,3 +250,27 @@ msgstr "Als Gast anmelden"
 
 msgid "Registration is not yet available."
 msgstr "Die Anmeldung ist noch nicht möglich."
+
+msgid "Address"
+msgstr "Adresse"
+
+msgid "Street, house number, postal code and town"
+msgstr "Straße, Hausnummer, PLZ und Ort"
+
+msgid "How many additional guests can you host?"
+msgstr "Wie viele zusätzliche Gäste kannst du aufnehmen?"
+
+msgid "Enter a whole number of at least 1."
+msgstr "Gib eine ganze Zahl ab 1 ein."
+
+msgid "Continue to your venue"
+msgstr "Weiter zum Gastgeber"
+
+msgid "Your home"
+msgstr "Bei dir zu Hause"
+
+msgid "Save registration"
+msgstr "Anmeldung speichern"
+
+msgid "Your registration has been saved."
+msgstr "Deine Anmeldung wurde gespeichert."
