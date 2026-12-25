@@ -1,4 +1,5 @@
 from datetime import UTC
+from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
@@ -20,6 +21,14 @@ def get_time_zone(name):
 
 def validate_time_zone(name):
     get_time_zone(name)
+
+
+class EventPhase(StrEnum):
+    REGISTRATION = "registration"
+    TASK_ALLOCATION = "task_allocation"
+    AWAITING_ANNOUNCEMENT = "awaiting_announcement"
+    DESTINATION_ANNOUNCEMENT = "destination_announcement"
+    CELEBRATION = "celebration"
 
 
 class Event(models.Model):
@@ -63,6 +72,22 @@ class Event(models.Model):
 
         if errors:
             raise ValidationError(errors)
+
+    def phase_at(self, timestamp):
+        """Return the scheduled phase at a timezone-aware instant."""
+        if timezone.is_naive(timestamp):
+            raise ValueError("A timezone-aware timestamp is required.")
+
+        instant = timestamp.astimezone(UTC)
+        if instant < self.registration_deadline:
+            return EventPhase.REGISTRATION
+        if instant < self.task_deadline:
+            return EventPhase.TASK_ALLOCATION
+        if instant < self.announcement_at:
+            return EventPhase.AWAITING_ANNOUNCEMENT
+        if instant < self.starts_at:
+            return EventPhase.DESTINATION_ANNOUNCEMENT
+        return EventPhase.CELEBRATION
 
     def to_utc(self, local_time):
         # Django rejects ambiguous and nonexistent times during clock changes.

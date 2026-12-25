@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 
-from .models import Event
+from .models import Event, EventPhase
 
 
 class EventTests(TestCase):
@@ -91,6 +91,45 @@ class EventScheduleTests(SimpleTestCase):
             announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
             starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
         )
+
+    def test_phase_changes_exactly_at_each_deadline(self):
+        boundaries = (
+            (
+                self.event.registration_deadline,
+                EventPhase.REGISTRATION,
+                EventPhase.TASK_ALLOCATION,
+            ),
+            (
+                self.event.task_deadline,
+                EventPhase.TASK_ALLOCATION,
+                EventPhase.AWAITING_ANNOUNCEMENT,
+            ),
+            (
+                self.event.announcement_at,
+                EventPhase.AWAITING_ANNOUNCEMENT,
+                EventPhase.DESTINATION_ANNOUNCEMENT,
+            ),
+            (
+                self.event.starts_at,
+                EventPhase.DESTINATION_ANNOUNCEMENT,
+                EventPhase.CELEBRATION,
+            ),
+        )
+        for boundary, previous, current in boundaries:
+            with self.subTest(boundary=boundary):
+                before = boundary - timedelta(microseconds=1)
+                self.assertEqual(self.event.phase_at(before), previous)
+                self.assertEqual(self.event.phase_at(boundary), current)
+
+    def test_phase_uses_the_same_instant_across_time_zones(self):
+        local_start = self.event.to_local_time(self.event.starts_at)
+        self.assertEqual(self.event.phase_at(local_start), EventPhase.CELEBRATION)
+        after_start = local_start + timedelta(hours=1)
+        self.assertEqual(self.event.phase_at(after_start), EventPhase.CELEBRATION)
+
+    def test_phase_rejects_a_timestamp_without_a_time_zone(self):
+        with self.assertRaises(ValueError):
+            self.event.phase_at(datetime(2027, 12, 24, 18))
 
     def test_strictly_increasing_schedule_is_valid(self):
         self.event.full_clean()
