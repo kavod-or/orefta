@@ -24,13 +24,17 @@ docker compose exec web python manage.py check
 docker compose exec web python manage.py test
 ```
 
-Open [Orefta](http://127.0.0.1:8000/). The development server listens on localhost. PostgreSQL uses a named volume and an internal network. The worker profile stays disabled until the scheduled work command is implemented.
+Open [Orefta](http://127.0.0.1:8000/). The development server listens on localhost. PostgreSQL uses a named volume and an internal network. Compose starts the worker automatically. It checks immediately and every 30 seconds. Docker restarts it after a crash unless it was deliberately stopped.
 
 Development emails appear in `local-mail/` as files. The image build compiles the German translation catalog. Rebuild after changing code, templates or translations.
 
 Stop the services with `docker compose down`. This preserves the database volume. Start them again with `docker compose up -d --wait`.
 
-## Single worker cycle
+## Worker
+
+Use `docker compose logs -f worker` to follow the checks. Use `docker compose stop worker` to pause the worker and `docker compose start worker` to resume. On startup it catches up on missed deadlines and skips completed ones.
+
+### Single worker cycle
 
 Run one cycle using the current time or supply an ISO 8601 timestamp with an explicit offset.
 
@@ -39,7 +43,7 @@ docker compose exec web python manage.py run_worker
 docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:00
 ```
 
-The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker currently records transitions only. The draw, notifications and periodic execution are separate implementation steps.
+The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker records transitions and processes queued registration-closed emails. The draw and automatic recipient selection are separate implementation steps.
 
 ## Local admin access
 

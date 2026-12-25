@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
+from time import monotonic, sleep
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import close_old_connections
 from django.utils import timezone
 
 from events.email_delivery import deliver_pending_emails
@@ -8,16 +10,25 @@ from events.models import Event
 from events.worker import complete_deadline, due_deadlines
 
 
+CHECK_INTERVAL_SECONDS = 30
+
+
 class Command(BaseCommand):
-    help = "Record due transitions and deliver queued emails in a single worker cycle."
+    help = "Record due transitions and deliver queued emails once or every 30 seconds."
 
     def add_arguments(self, parser):
-        parser.add_argument(
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--loop", action="store_true", help="Run continuously every 30 seconds.")
+        mode.add_argument(
             "--at",
             help="ISO 8601 timestamp with a time zone offset. Defaults to the current time.",
         )
 
-    def handle(self, at, **options):
+    def handle(self, at, loop, **options):
+        if loop:
+            self.run_continuously()
+            return
+
         if at is None:
             timestamp = timezone.now()
         else:
@@ -30,6 +41,17 @@ class Command(BaseCommand):
             if timezone.is_naive(timestamp):
                 raise CommandError("The timestamp must include a time zone offset.")
 
+        self.run_cycle(timestamp)
+
+    def run_continuously(self):
+        while True:
+            started = monotonic()
+            close_old_connections()
+            self.run_cycle(timezone.now())
+            elapsed = monotonic() - started
+            sleep(max(0, CHECK_INTERVAL_SECONDS - elapsed))
+
+    def run_cycle(self, timestamp):
         instant = timestamp.astimezone(UTC)
         self.stdout.write(f"Worker cycle at {instant.isoformat()}")
         events = Event.objects.order_by("pk")

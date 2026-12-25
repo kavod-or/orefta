@@ -35,6 +35,10 @@ class WorkerCommandTests(TestCase):
         call_command("run_worker", *args, stdout=output)
         return output.getvalue()
 
+    def test_loop_rejects_a_fixed_timestamp(self):
+        with self.assertRaises(CommandError):
+            self.run_cycle("--loop", "--at", "2027-12-01T18:00:00Z")
+
     def test_empty_cycle_finishes_at_the_supplied_time(self):
         output = self.run_cycle("--at", "2027-12-01T18:00:00+01:00")
         self.assertIn("2027-12-01T17:00:00+00:00", output)
@@ -264,6 +268,28 @@ class EmailJobTests(TestCase):
         self.assertFalse(CompletedDeadline.objects.exists())
         self.assertTrue(complete_deadline(self.deadline, recipients=[self.recipient]))
         self.assertEqual(EmailJob.objects.count(), 1)
+
+
+class WorkerLoopTests(TransactionTestCase):
+    def test_loop_runs_immediately_and_refreshes_the_clock_every_30_seconds(self):
+        create_event()
+        start = datetime(2027, 12, 1, 16, 59, 30, tzinfo=UTC)
+        output = StringIO()
+        command = "events.management.commands.run_worker"
+        with (
+            patch(f"{command}.timezone") as clock,
+            patch(f"{command}.monotonic", side_effect=[0, 0, 30, 30]),
+            patch(f"{command}.sleep", side_effect=[None, KeyboardInterrupt]) as wait,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            clock.now.side_effect = [start, start + timedelta(seconds=30)]
+            call_command("run_worker", "--loop", stdout=output)
+
+        self.assertEqual(wait.call_count, 2)
+        wait.assert_called_with(30)
+        self.assertIn("Deadlines due: 0", output.getvalue())
+        self.assertIn("Deadlines due: 1", output.getvalue())
+        self.assertEqual(CompletedDeadline.objects.count(), 1)
 
 
 class ConcurrentWorkerTests(TransactionTestCase):

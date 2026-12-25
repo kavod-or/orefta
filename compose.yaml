@@ -26,8 +26,8 @@ services:
 
   worker:
     <<: *app
-    profiles: [worker]
-    # Step 3 will add the management command for scheduled work.
+    command: python manage.py run_worker --loop
+    restart: unless-stopped
 
   db:
     image: postgres:18.7
