@@ -106,3 +106,18 @@ class Event(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class CompletedDeadline(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    phase = models.CharField(max_length=32)
+    scheduled_at = models.DateTimeField()
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event", "phase"],
+                name="unique_completed_deadline_per_event",
+            )
+        ]

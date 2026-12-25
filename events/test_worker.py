@@ -4,12 +4,22 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import TestCase
 
-from .models import Event
+from .models import CompletedDeadline, Event, EventPhase
 
 
 class WorkerCommandTests(TestCase):
+    def create_event(self):
+        return Event.objects.create(
+            title="Christmas 2027",
+            registration_deadline=datetime(2027, 12, 1, 17, tzinfo=UTC),
+            task_deadline=datetime(2027, 12, 10, 17, tzinfo=UTC),
+            announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
+            starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
+        )
+
     def run_cycle(self, *args):
         output = StringIO()
         call_command("run_worker", *args, stdout=output)
@@ -22,13 +32,7 @@ class WorkerCommandTests(TestCase):
         self.assertIn("Deadlines due: 0", output)
 
     def test_cycle_uses_the_supplied_time_for_each_event(self):
-        event = Event.objects.create(
-            title="Christmas 2027",
-            registration_deadline=datetime(2027, 12, 1, 17, tzinfo=UTC),
-            task_deadline=datetime(2027, 12, 10, 17, tzinfo=UTC),
-            announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
-            starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
-        )
+        event = self.create_event()
         before = self.run_cycle("--at", "2027-12-01T16:59:59Z")
         at_deadline = self.run_cycle("--at", "2027-12-01T18:00:00+01:00")
         self.assertIn(f"Event {event.pk}: registration", before)
@@ -63,8 +67,40 @@ class WorkerCommandTests(TestCase):
         self.assertIn("Deadlines due: 3", output)
 
         after_both = self.run_cycle("--at", "2027-12-26T00:00:00Z")
-        self.assertIn("Deadlines due: 8", after_both)
+        self.assertIn("Deadlines due: 5", after_both)
+        self.assertEqual(CompletedDeadline.objects.count(), 8)
         self.assertIn(f"Due 2027-12-25T17:00:00+00:00: event {later.pk}, celebration", after_both)
+
+    def test_completed_deadline_stays_complete_after_rescheduling(self):
+        event = self.create_event()
+        self.run_cycle("--at", "2027-12-01T17:00:00Z")
+        completed = CompletedDeadline.objects.get(event=event)
+        self.assertEqual(completed.phase, EventPhase.TASK_ALLOCATION)
+        self.assertEqual(completed.scheduled_at, event.registration_deadline)
+        self.assertIn("Deadlines due: 0", self.run_cycle("--at", "2027-12-01T17:00:00Z"))
+
+        event.registration_deadline = datetime(2027, 12, 2, 17, tzinfo=UTC)
+        event.save(update_fields=["registration_deadline"])
+        self.assertIn("Deadlines due: 0", self.run_cycle("--at", "2027-12-02T17:00:00Z"))
+        completed.refresh_from_db()
+        self.assertEqual(completed.scheduled_at, datetime(2027, 12, 1, 17, tzinfo=UTC))
+        self.assertEqual(CompletedDeadline.objects.count(), 1)
+
+    def test_failed_transaction_leaves_deadline_pending_for_retry(self):
+        event = self.create_event()
+        save_completion = CompletedDeadline.objects.get_or_create
+
+        def fail_after_write(**kwargs):
+            save_completion(**kwargs)
+            raise DatabaseError("Simulated failure after writing the completion")
+
+        with patch.object(CompletedDeadline.objects, "get_or_create", side_effect=fail_after_write):
+            with self.assertRaises(DatabaseError):
+                self.run_cycle("--at", "2027-12-01T17:00:00Z")
+
+        self.assertFalse(CompletedDeadline.objects.filter(event=event).exists())
+        self.assertIn("Deadlines due: 1", self.run_cycle("--at", "2027-12-01T17:00:00Z"))
+        self.assertEqual(CompletedDeadline.objects.filter(event=event).count(), 1)
 
     def test_default_clock_is_read_once_per_cycle(self):
         now = datetime(2027, 12, 1, 17, tzinfo=UTC)

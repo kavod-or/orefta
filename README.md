@@ -39,7 +39,7 @@ docker compose exec web python manage.py run_worker
 docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:00
 ```
 
-The command reports each event's scheduled phase and lists all deadlines up to and including the cycle time, oldest first. It exits after one cycle. Recording completed deadlines and periodic execution are separate implementation steps.
+The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker currently records transitions only. The draw, notifications and periodic execution are separate implementation steps.
 
 ## Local admin access
 
