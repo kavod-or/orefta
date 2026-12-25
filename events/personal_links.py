@@ -18,10 +18,14 @@ def issue_personal_link(registration, origin):
     return f"{origin.rstrip('/')}/zugang/#{token}"
 
 
-def registration_for_token(token):
-    link = PersonalLink.objects.select_related("registration").filter(
+def link_for_token(token):
+    return PersonalLink.objects.select_related("registration").filter(
         token_hash=sha256(token.encode()).hexdigest()
     ).first()
+
+
+def registration_for_token(token):
+    link = link_for_token(token)
     return link.registration if link else None
 
 

@@ -1,0 +1,16 @@
+{% load i18n %}
+{% get_current_language as LANGUAGE_CODE %}
+<!doctype html>
+<html lang="{{ LANGUAGE_CODE }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Orefta – {% translate "Your registration" %}</title>
+  </head>
+  <body>
+    <main>
+      <h1>{% translate "Your registration" %}</h1>
+      <p>{{ event.title }}</p>
+    </main>
+  </body>
+</html>

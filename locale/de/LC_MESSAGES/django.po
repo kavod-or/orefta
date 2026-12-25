@@ -121,3 +121,27 @@ msgstr "Orefta – Dein persönlicher Link für %(title)s"
 
 msgid "This link gives access to your entire registration. Keep it private."
 msgstr "Über diesen Link kannst du deine gesamte Anmeldung einsehen und ändern. Bitte gib ihn nicht weiter."
+
+msgid "This link is invalid. Open the personal link from your email."
+msgstr "Dieser Link ist ungültig. Öffne den persönlichen Link aus deiner E-Mail."
+
+msgid "Switch to another registration?"
+msgstr "Zu einer anderen Anmeldung wechseln?"
+
+msgid "Switch registration"
+msgstr "Anmeldung wechseln"
+
+msgid "Keep current registration"
+msgstr "Bisherige Anmeldung behalten"
+
+msgid "Opening your registration…"
+msgstr "Deine Anmeldung wird geöffnet …"
+
+msgid "Open the personal link from your email."
+msgstr "Öffne den persönlichen Link aus deiner E-Mail."
+
+msgid "Enable JavaScript to open your personal link."
+msgstr "Aktiviere JavaScript, um deinen persönlichen Link zu öffnen."
+
+msgid "Your registration"
+msgstr "Deine Anmeldung"
