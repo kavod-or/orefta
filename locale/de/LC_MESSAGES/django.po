@@ -1,0 +1,9 @@
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: templates/home.html
+msgid "Welcome to Orefta."
+msgstr "Willkommen bei Orefta."

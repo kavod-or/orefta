@@ -1,0 +1,12 @@
+/PLAN.md
+/IMPLEMENTIERUNG.md
+/CONTRIBUTING.md
+/AGENTS.md
+
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.mo
+/local-mail/
+.DS_Store

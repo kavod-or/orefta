@@ -1,0 +1,12 @@
+**
+!requirements.txt
+!manage.py
+!config/
+!config/**
+!templates/
+!templates/**
+!locale/
+!locale/**
+**/__pycache__/
+**/*.pyc
+**/*.mo

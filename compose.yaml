@@ -1,0 +1,54 @@
+name: orefta
+
+x-app: &app
+  image: orefta:local
+  build: .
+  environment:
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  depends_on:
+    db:
+      condition: service_healthy
+  networks:
+    - database
+  volumes:
+    - ./local-mail:/app/local-mail
+
+services:
+  web:
+    <<: *app
+    command: python manage.py runserver 0.0.0.0:8000
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - frontend
+      - database
+
+  worker:
+    <<: *app
+    profiles: [worker]
+    # Step 3 will add the management command for scheduled work.
+
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: orefta
+      POSTGRES_USER: orefta
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "orefta", "-d", "orefta"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - database
+    volumes:
+      - postgres_data:/var/lib/postgresql
+
+networks:
+  frontend:
+  database:
+    internal: true
+
+volumes:
+  postgres_data:
