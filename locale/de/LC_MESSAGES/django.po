@@ -25,3 +25,6 @@ msgstr "Bekanntgabe des Treffpunkts"
 
 msgid "Start of the celebration"
 msgstr "Beginn der Feier"
+
+msgid "Enter a valid time zone, such as Europe/Berlin."
+msgstr "Gib eine gültige Zeitzone ein, zum Beispiel Europe/Berlin."

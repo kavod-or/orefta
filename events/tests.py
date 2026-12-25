@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from .models import Event
 
@@ -50,3 +50,33 @@ class EventTests(TestCase):
                 "starts_at",
             },
         )
+
+
+class EventTimeZoneTests(SimpleTestCase):
+    def test_berlin_winter_and_summer_times_round_trip(self):
+        event = Event()
+        for month, utc_hour in ((1, 17), (7, 16)):
+            with self.subTest(month=month):
+                local_time = datetime(2027, month, 15, 18)
+                stored = event.to_utc(local_time)
+                self.assertEqual(stored, datetime(2027, month, 15, utc_hour, tzinfo=UTC))
+                self.assertIs(stored.tzinfo, UTC)
+                self.assertEqual(event.to_local_time(stored).replace(tzinfo=None), local_time)
+
+    def test_conversion_uses_the_events_own_time_zone(self):
+        event = Event(time_zone="Asia/Tokyo")
+        self.assertEqual(
+            event.to_utc(datetime(2027, 12, 24, 18)),
+            datetime(2027, 12, 24, 9, tzinfo=UTC),
+        )
+
+    def test_invalid_time_zone_is_rejected(self):
+        with self.assertRaises(ValidationError) as error:
+            Event(time_zone="Europe/Unknown").full_clean()
+        self.assertEqual(error.exception.error_dict["time_zone"][0].code, "invalid_time_zone")
+
+    def test_clock_changes_reject_skipped_and_repeated_times(self):
+        for local_time in (datetime(2027, 3, 28, 2, 30), datetime(2027, 10, 31, 2, 30)):
+            with self.subTest(local_time=local_time):
+                with self.assertRaises(ValidationError):
+                    Event().to_utc(local_time)
