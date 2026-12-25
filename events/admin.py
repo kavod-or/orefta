@@ -1,10 +1,15 @@
 from django import forms
 from django.contrib import admin
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import path, reverse
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_http_methods
 
-from .models import EmailJob, Event, EventPhase
+from .models import EmailJob, Event, EventPhase, PersonalLink
+from .personal_links import revoke_link
 
 
 class EventForm(forms.ModelForm):
@@ -127,3 +132,77 @@ class FailedEmailAdmin(admin.ModelAdmin):
     @admin.display(description=_("Failure reason"))
     def reason(self, job):
         return job.get_failure_reason_display() or _("Delivery failed")
+
+
+@admin.register(PersonalLink)
+class PersonalLinkAdmin(admin.ModelAdmin):
+    list_display = ("celebration", "registration_number", "status", "revoke_action")
+    list_display_links = None
+    fields = readonly_fields = ("celebration", "registration_number", "status")
+    actions = None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("registration__event")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_revoke_permission(self, request):
+        return self.has_view_permission(request) and request.user.has_perm(
+            "events.revoke_personallink"
+        )
+
+    def get_list_display(self, request):
+        if self.has_revoke_permission(request):
+            return self.list_display
+        return self.readonly_fields
+
+    @admin.display(description=_("Celebration"))
+    def celebration(self, link):
+        return link.registration.event.title
+
+    @admin.display(description=_("Registration ID"))
+    def registration_number(self, link):
+        return link.registration_id
+
+    @admin.display(description=_("Status"))
+    def status(self, link):
+        if link.revoked_at:
+            return _("Revoked")
+        return _("Active") if link.is_active() else _("Expired")
+
+    @admin.display(description=_("Action"))
+    def revoke_action(self, link):
+        if link.is_active():
+            url = reverse("admin:events_personallink_revoke", args=[link.pk])
+            return format_html('<a href="{}">{}</a>', url, _("Revoke link"))
+        return None
+
+    def get_urls(self):
+        return [
+            path(
+                "<int:link_id>/revoke/",
+                self.admin_site.admin_view(require_http_methods(["GET", "POST"])(self.revoke)),
+                name="events_personallink_revoke",
+            ),
+        ] + super().get_urls()
+
+    def revoke(self, request, link_id):
+        if not self.has_revoke_permission(request):
+            raise PermissionDenied
+        link = get_object_or_404(self.get_queryset(request), pk=link_id)
+        if request.method == "POST":
+            revoke_link(link)
+            return redirect("admin:events_personallink_changelist")
+
+        return render(request, "admin/revoke_link.html", {
+            **self.admin_site.each_context(request),
+            "title": _("Revoke link"),
+            "link": link,
+        })

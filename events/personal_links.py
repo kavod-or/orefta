@@ -21,9 +21,15 @@ def issue_personal_link(registration, origin):
 
 def active_link(**lookup):
     link = PersonalLink.objects.select_related("registration__event").filter(**lookup).first()
-    if link and timezone.now() < link.registration.event.access_expires_at:
+    if link and link.is_active():
         return link
     return None
+
+
+def revoke_link(link):
+    PersonalLink.objects.filter(pk=link.pk, revoked_at__isnull=True).update(
+        revoked_at=timezone.now()
+    )
 
 
 def link_for_token(token):

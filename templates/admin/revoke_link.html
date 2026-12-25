@@ -1,0 +1,12 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+  <p>{{ link.registration.event.title }} · {% translate "Registration ID" %} {{ link.registration_id }}</p>
+  <p>{% translate "Revoke this link and end all sessions opened with it?" %}</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit">{% translate "Revoke link" %}</button>
+    <a href="{% url 'admin:events_personallink_changelist' %}">{% translate "Cancel" %}</a>
+  </form>
+{% endblock %}

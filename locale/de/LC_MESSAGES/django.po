@@ -145,3 +145,33 @@ msgstr "Aktiviere JavaScript, um deinen persönlichen Link zu öffnen."
 
 msgid "Your registration"
 msgstr "Deine Anmeldung"
+
+msgid "Personal links"
+msgstr "Persönliche Links"
+
+msgid "Registration ID"
+msgstr "Anmeldungs-ID"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Revoked"
+msgstr "Gesperrt"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Expired"
+msgstr "Abgelaufen"
+
+msgid "Action"
+msgstr "Aktion"
+
+msgid "Revoke link"
+msgstr "Link sperren"
+
+msgid "Revoke this link and end all sessions opened with it?"
+msgstr "Diesen Link sperren und alle damit geöffneten Sitzungen beenden?"
+
+msgid "Cancel"
+msgstr "Abbrechen"

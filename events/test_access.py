@@ -4,12 +4,18 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.contrib.sessions.backends.db import SessionStore
 from django.test import Client, TestCase
+from django.urls import reverse
+
+from security.models import SecurityKey
 
 from .access import COOKIE_NAME
-from .models import Registration
-from .personal_links import issue_personal_link
+from .models import EmailJob, Registration
+from .personal_links import issue_personal_link, queue_personal_link
+from .email_delivery import deliver_pending_emails
 from .test_worker import create_event
 
 
@@ -164,3 +170,86 @@ class AccessTests(TestCase):
         self.event.save()
         self.clock.return_value = self.event.access_expires_at
         self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 403)
+
+    def link_admin(self, can_revoke=True):
+        staff = get_user_model().objects.create_user(username="organizer", is_staff=True)
+        permissions = ["view_personallink"]
+        if can_revoke:
+            permissions.append("revoke_personallink")
+        staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="events", codename__in=permissions
+        ))
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(staff)
+        key = SecurityKey.objects.create(
+            user=staff, credential_id=b"test", public_key=b"test", sign_count=0
+        )
+        session = client.session
+        session["verified_key_id"] = key.pk
+        session.save()
+        return client
+
+    def test_admin_confirms_revocation_for_one_link_and_both_devices_lose_access(self):
+        admin = self.link_admin()
+        link = self.first.personallink
+        listing = reverse("admin:events_personallink_changelist")
+        url = reverse("admin:events_personallink_revoke", args=[link.pk])
+        devices = [Client(), Client()]
+        for device in devices:
+            self.open_link(device, self.first_token)
+            self.assertEqual(device.get("/anmeldung/", secure=True).status_code, 200)
+        self.open_link(self.client, self.second_token)
+
+        response = admin.get(listing)
+        self.assertContains(response, self.event.title)
+        self.assertContains(response, "Anmeldungs-ID")
+        self.assertContains(response, "Aktiv")
+        self.assertContains(response, url)
+        self.assertNotContains(response, link.token_hash)
+        self.assertNotContains(response, self.first_token)
+        confirmation = admin.get(url)
+        self.assertContains(confirmation, "Diesen Link sperren")
+        self.assertContains(confirmation, "Abbrechen")
+        link.refresh_from_db()
+        self.assertIsNone(link.revoked_at)
+        self.assertEqual(admin.post(url).status_code, 403)
+
+        data = {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value}
+        self.assertRedirects(admin.post(url, data), listing)
+        self.assertContains(admin.get(listing), "Gesperrt")
+        self.assertNotContains(admin.get(listing), url)
+        for device in devices:
+            self.assertEqual(device.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
+        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 200)
+        self.assertTrue(Registration.objects.filter(pk=self.first.pk).exists())
+
+    def test_link_viewer_cannot_revoke_or_edit_a_link(self):
+        viewer = self.link_admin(can_revoke=False)
+        listing = reverse("admin:events_personallink_changelist")
+        args = [self.first.personallink.pk]
+        url = reverse("admin:events_personallink_revoke", args=args)
+        self.assertNotContains(viewer.get(listing), url)
+        self.assertEqual(viewer.get(url).status_code, 403)
+        data = {"csrfmiddlewaretoken": viewer.cookies["csrftoken"].value}
+        self.assertEqual(viewer.post(url, data).status_code, 403)
+        change = reverse("admin:events_personallink_change", args=args)
+        self.assertEqual(viewer.post(change, data).status_code, 403)
+
+    def test_revocation_blocks_pending_switch_and_queued_delivery(self):
+        admin = self.link_admin()
+        target = Registration.objects.create(event=self.event)
+        job = queue_personal_link(target, "guest@example.org", "https://example.org")
+        self.open_link(self.client, self.first_token)
+        pending = self.open_link(self.client, self.second_token)
+        for link in (self.second.personallink, target.personallink):
+            url = reverse("admin:events_personallink_revoke", args=[link.pk])
+            admin.get(url)
+            admin.post(url, {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value})
+        choice = {"switch_id": pending.context["switch_id"], "choice": "switch"}
+        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
+        deliver_pending_emails(self.clock.return_value)
+        job.refresh_from_db()
+        self.assertEqual(job.status, EmailJob.Status.FAILED)
+        self.assertIsNone(job.encrypted_link)

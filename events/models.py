@@ -121,6 +121,15 @@ class Registration(models.Model):
 class PersonalLink(models.Model):
     registration = models.OneToOneField(Registration, on_delete=models.CASCADE)
     token_hash = models.CharField(max_length=64, unique=True)
+    revoked_at = models.DateTimeField(null=True, editable=False)
+
+    class Meta:
+        verbose_name = _("Personal link")
+        verbose_name_plural = _("Personal links")
+        permissions = [("revoke_personallink", "Can revoke personal links")]
+
+    def is_active(self):
+        return self.revoked_at is None and timezone.now() < self.registration.event.access_expires_at
 
 
 class CompletedDeadline(models.Model):
