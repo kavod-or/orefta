@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+  <div class="intro">
+    <small>{{ start_time }}</small>
+    <h1>{{ event.title }}</h1>
+    <p>{% translate "The draw decides who visits whom. Guests find out where to go shortly before the celebration." %}</p>
+  </div>
+  <section class="choice">
+    <p>{% translate "You have room for guests in your home." %}</p>
+    <a class="button" href="{{ host_url }}">{% translate "I want to invite guests" %}</a>
+  </section>
+  <section class="choice">
+    <p>{% translate "You are coming alone or with others." %}</p>
+    <a class="button" href="{{ guest_url }}">{% translate "I want to be a guest" %}</a>
+  </section>
+  <small>{% blocktranslate %}Register by {{ deadline }}{% endblocktranslate %}</small>
+{% endblock %}

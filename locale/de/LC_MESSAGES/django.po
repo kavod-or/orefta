@@ -193,3 +193,27 @@ msgstr "Für einen Ersatzlink muss der Link gesperrt sein, eine gültige E-Mail-
 
 msgid "Open this link before %(date)s at %(time)s to enter the draw."
 msgstr "Öffne diesen Link vor dem %(date)s um %(time)s, damit deine Anmeldung bei der Auslosung berücksichtigt wird."
+
+msgid "The draw decides who visits whom. Guests find out where to go shortly before the celebration."
+msgstr "Die Auslosung entscheidet, wer wen besucht. Gäste erfahren kurz vorher, wohin sie gehen."
+
+msgid "You have room for guests in your home."
+msgstr "Du hast Platz für Gäste bei dir zu Hause."
+
+msgid "I want to invite guests"
+msgstr "Ich möchte Gäste einladen"
+
+msgid "You are coming alone or with others."
+msgstr "Du kommst allein oder mit anderen."
+
+msgid "I want to be a guest"
+msgstr "Ich möchte zu Gast sein"
+
+msgid "Register by %(deadline)s"
+msgstr "Anmeldung bis %(deadline)s"
+
+msgid "Back"
+msgstr "Zurück"
+
+msgid "Step %(step)s of %(total_steps)s"
+msgstr "Schritt %(step)s von %(total_steps)s"
