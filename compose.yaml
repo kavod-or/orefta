@@ -5,6 +5,7 @@ x-app: &app
   build: .
   environment:
     LINK_DELIVERY_KEY: ${LINK_DELIVERY_KEY:?Set LINK_DELIVERY_KEY in .env}
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8000}
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
   depends_on:

@@ -9,7 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 
 from .models import EmailJob, Event, EventPhase, PersonalLink
-from .personal_links import revoke_link
+from .personal_links import replace_link, replacement_recipient, revoke_link
 
 
 class EventForm(forms.ModelForm):
@@ -136,7 +136,6 @@ class FailedEmailAdmin(admin.ModelAdmin):
 
 @admin.register(PersonalLink)
 class PersonalLinkAdmin(admin.ModelAdmin):
-    list_display = ("celebration", "registration_number", "status", "revoke_action")
     list_display_links = None
     fields = readonly_fields = ("celebration", "registration_number", "status")
     actions = None
@@ -158,10 +157,18 @@ class PersonalLinkAdmin(admin.ModelAdmin):
             "events.revoke_personallink"
         )
 
+    def has_replace_permission(self, request):
+        return self.has_view_permission(request) and request.user.has_perm(
+            "events.replace_personallink"
+        )
+
     def get_list_display(self, request):
+        columns = list(self.readonly_fields)
         if self.has_revoke_permission(request):
-            return self.list_display
-        return self.readonly_fields
+            columns.append("revoke_action")
+        if self.has_replace_permission(request):
+            columns.append("replace_action")
+        return columns
 
     @admin.display(description=_("Celebration"))
     def celebration(self, link):
@@ -184,8 +191,20 @@ class PersonalLinkAdmin(admin.ModelAdmin):
             return format_html('<a href="{}">{}</a>', url, _("Revoke link"))
         return None
 
+    @admin.display(description=_("Replacement"))
+    def replace_action(self, link):
+        if link.revoked_at:
+            url = reverse("admin:events_personallink_replace", args=[link.pk])
+            return format_html('<a href="{}">{}</a>', url, _("Send replacement link"))
+        return None
+
     def get_urls(self):
         return [
+            path(
+                "<int:link_id>/replace/",
+                self.admin_site.admin_view(require_http_methods(["GET", "POST"])(self.replace)),
+                name="events_personallink_replace",
+            ),
             path(
                 "<int:link_id>/revoke/",
                 self.admin_site.admin_view(require_http_methods(["GET", "POST"])(self.revoke)),
@@ -205,4 +224,21 @@ class PersonalLinkAdmin(admin.ModelAdmin):
             **self.admin_site.each_context(request),
             "title": _("Revoke link"),
             "link": link,
+        })
+
+    def replace(self, request, link_id):
+        if not self.has_replace_permission(request):
+            raise PermissionDenied
+        link = get_object_or_404(self.get_queryset(request), pk=link_id)
+        if request.method == "POST":
+            if not replace_link(link_id, request.POST.get("job_id")):
+                raise PermissionDenied
+            self.message_user(request, _("The replacement link is queued for delivery."))
+            return redirect("admin:events_personallink_changelist")
+
+        return render(request, "admin/replace_link.html", {
+            **self.admin_site.each_context(request),
+            "title": _("Send replacement link"),
+            "link": link,
+            "job": replacement_recipient(link),
         })

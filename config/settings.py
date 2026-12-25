@@ -5,6 +5,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 LINK_DELIVERY_KEY = os.environ["LINK_DELIVERY_KEY"]
+PUBLIC_ORIGIN = os.environ.get("PUBLIC_ORIGIN", "http://localhost:8000")
 DEBUG = True
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 WEBAUTHN_ORIGIN = "http://localhost:8000"

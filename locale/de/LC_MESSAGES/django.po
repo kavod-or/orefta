@@ -175,3 +175,18 @@ msgstr "Diesen Link sperren und alle damit geöffneten Sitzungen beenden?"
 
 msgid "Cancel"
 msgstr "Abbrechen"
+
+msgid "Replacement"
+msgstr "Ersatz"
+
+msgid "Send replacement link"
+msgstr "Ersatzlink senden"
+
+msgid "Send the replacement link to %(recipient)s?"
+msgstr "Ersatzlink an %(recipient)s senden?"
+
+msgid "The replacement link is queued for delivery."
+msgstr "Der Ersatzlink ist für den Versand vorgemerkt."
+
+msgid "A replacement requires a revoked link, a valid email address and an open access period."
+msgstr "Für einen Ersatzlink muss der Link gesperrt sein, eine gültige E-Mail-Adresse vorliegen und die Zugriffsfrist noch laufen."

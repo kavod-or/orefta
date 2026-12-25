@@ -7,14 +7,15 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.sessions.backends.db import SessionStore
-from django.test import Client, TestCase
+from django.core import mail
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from security.models import SecurityKey
 
 from .access import COOKIE_NAME
 from .models import EmailJob, Registration
-from .personal_links import issue_personal_link, queue_personal_link
+from .personal_links import issue_personal_link, queue_personal_link, replace_link, revoke_link
 from .email_delivery import deliver_pending_emails
 from .test_worker import create_event
 
@@ -175,7 +176,7 @@ class AccessTests(TestCase):
         staff = get_user_model().objects.create_user(username="organizer", is_staff=True)
         permissions = ["view_personallink"]
         if can_revoke:
-            permissions.append("revoke_personallink")
+            permissions.extend(["revoke_personallink", "replace_personallink"])
         staff.user_permissions.add(*Permission.objects.filter(
             content_type__app_label="events", codename__in=permissions
         ))
@@ -253,3 +254,64 @@ class AccessTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, EmailJob.Status.FAILED)
         self.assertIsNone(job.encrypted_link)
+
+    def previous_delivery(self, recipient):
+        return EmailJob.objects.create(
+            event=self.event, registration_id=self.first.pk,
+            trigger=EmailJob.PERSONAL_LINK, recipient=recipient, status=EmailJob.Status.SENT,
+        )
+
+    @override_settings(PUBLIC_ORIGIN="https://orefta.example.org")
+    def test_replacement_uses_latest_recipient_once_and_keeps_old_sessions_blocked(self):
+        admin = self.link_admin()
+        self.previous_delivery("old@example.org")
+        job = self.previous_delivery("latest@example.org")
+        self.open_link(self.client, self.first_token)
+        link = self.first.personallink
+        revoke_link(link)
+        url = reverse("admin:events_personallink_replace", args=[link.pk])
+        listing = reverse("admin:events_personallink_changelist")
+        self.assertContains(admin.get(listing), url)
+        response = admin.get(url)
+        self.assertContains(response, job.recipient)
+        self.assertNotContains(response, "old@example.org")
+        data = {
+            "csrfmiddlewaretoken": admin.cookies["csrftoken"].value,
+            "job_id": job.pk, "recipient": "other@example.org",
+        }
+        self.assertRedirects(admin.post(url, data), listing)
+        self.assertEqual(admin.post(url, data).status_code, 404)
+        self.assertEqual(deliver_pending_emails(self.clock.return_value), 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [job.recipient])
+        replacement = urlsplit(mail.outbox[0].body.splitlines()[-1])
+        self.assertEqual(replacement.geturl().split("#")[0], "https://orefta.example.org/zugang/")
+        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
+        self.assertEqual(self.open_link(self.client, replacement.fragment).status_code, 302)
+        self.assertContains(self.client.get("/anmeldung/", secure=True), self.event.title)
+
+    def test_missing_or_changed_recipient_prevents_replacement(self):
+        admin = self.link_admin()
+        link = self.first.personallink
+        revoke_link(link)
+        url = reverse("admin:events_personallink_replace", args=[link.pk])
+        self.assertNotContains(admin.get(url), 'name="job_id"')
+        job = self.previous_delivery("guest@example.org")
+        self.assertContains(admin.get(url), job.recipient)
+        self.previous_delivery("")
+        self.assertNotContains(admin.get(url), 'name="job_id"')
+        data = {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value, "job_id": job.pk}
+        self.assertEqual(admin.post(url, data).status_code, 403)
+        self.assertFalse(EmailJob.objects.filter(status=EmailJob.Status.PENDING).exists())
+
+    def test_failed_queue_write_preserves_revoked_link(self):
+        job = self.previous_delivery("guest@example.org")
+        link = self.first.personallink
+        self.assertFalse(replace_link(link.pk, str(job.pk)))
+        revoke_link(link)
+        with patch("events.personal_links.EmailJob.objects.create", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                replace_link(link.pk, str(job.pk))
+        link.refresh_from_db()
+        self.assertIsNotNone(link.revoked_at)
