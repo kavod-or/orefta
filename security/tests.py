@@ -61,6 +61,14 @@ class SecurityKeyTests(TestCase):
         self.assertEqual(self.register(code).status_code, 200)
         verify.assert_not_called()
 
+    def test_registration_leaves_the_authenticator_choice_to_the_browser(self):
+        response = self.client.get(self.url, HTTP_HOST=self.host)
+        selection = response.context["options"]["authenticatorSelection"]
+        self.assertNotIn("authenticatorAttachment", selection)
+        self.assertEqual(selection["residentKey"], "preferred")
+        self.assertFalse(selection["requireResidentKey"])
+        self.assertEqual(selection["userVerification"], "preferred")
+
     def test_wrong_origin_cannot_start_enrollment(self):
         response = self.client.get(self.url, HTTP_HOST="127.0.0.1:8000")
         self.assertEqual(response.status_code, 403)

@@ -61,11 +61,11 @@ docker compose exec web python manage.py shell -c "from django.contrib.auth impo
 Open [Celebrations](http://localhost:8000/admin/events/event/) after signing in with a security key. Dates are shown in the celebration's time zone. Changing only the zone preserves the scheduled instants. Any dates edited in the same submission use the selected zone.
 
 
-### Register two security keys
+### Register WebAuthn credentials
 
 1. Set the account password as described above. Sign in at [localhost](http://localhost:8000/admin/) with that password.
-2. Run `docker compose exec web python manage.py admin_keys organizer --enroll` locally. Replace `organizer` with the staff username. Enter the single-use code in the browser within ten minutes, select the registration button and touch the first key.
-3. Choose “Weiteren Schlüssel registrieren” and repeat with a fresh code and the second key. Each new code replaces any unused one.
-4. Sign in with each key separately. Only one registered key is required per login.
+2. Run `docker compose exec web python manage.py admin_keys organizer --enroll` locally. Replace `organizer` with the staff username. Enter the single-use code in the browser within ten minutes and select the registration button. Choose a method in the browser prompt. Depending on the browser and device, this may include a security key, a local passkey or a nearby phone via QR code.
+3. Choose “Weiteren Schlüssel registrieren” and repeat with a fresh code for each additional credential. Each new code replaces any unused one.
+4. Test each credential separately. Each login requires the password and one registered credential.
 
-List registrations by ID and creation time with `docker compose exec web python manage.py admin_keys organizer`. To remove one local test registration, run `docker compose exec web python manage.py admin_keys organizer --delete KEY_ID`, substituting the numeric ID. This revokes admin access for sessions verified with that key. The command affects only Orefta's local database. Removing the last key requires a new enrollment before the next admin login.
+List registrations by ID and creation time with `docker compose exec web python manage.py admin_keys organizer`. To remove one local test registration, run `docker compose exec web python manage.py admin_keys organizer --delete KEY_ID`, substituting the numeric ID. This revokes admin access for sessions verified with that key. The command affects only Orefta's local database. Remove any saved passkey separately from its device or password manager. Removing the last key requires a new enrollment before the next admin login.

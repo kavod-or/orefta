@@ -26,7 +26,6 @@ from webauthn.helpers import (
 )
 from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
-    AuthenticatorAttachment,
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
     ResidentKeyRequirement,
@@ -47,16 +46,15 @@ def issue_challenge(request, enrolling):
             user_name=request.user.get_username(),
             exclude_credentials=credentials,
             authenticator_selection=AuthenticatorSelectionCriteria(
-                authenticator_attachment=AuthenticatorAttachment.CROSS_PLATFORM,
-                resident_key=ResidentKeyRequirement.DISCOURAGED,
-                user_verification=UserVerificationRequirement.DISCOURAGED,
+                resident_key=ResidentKeyRequirement.PREFERRED,
+                user_verification=UserVerificationRequirement.PREFERRED,
             ),
         )
     else:
         options = generate_authentication_options(
             rp_id=settings.WEBAUTHN_RP_ID,
             allow_credentials=credentials,
-            user_verification=UserVerificationRequirement.DISCOURAGED,
+            user_verification=UserVerificationRequirement.PREFERRED,
         )
     request.session["key_challenge"] = {
         "value": bytes_to_base64url(options.challenge),
