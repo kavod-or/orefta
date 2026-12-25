@@ -108,6 +108,15 @@ class Event(models.Model):
         return self.title
 
 
+class Registration(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.CASCADE)
+
+
+class PersonalLink(models.Model):
+    registration = models.OneToOneField(Registration, on_delete=models.CASCADE)
+    token_hash = models.CharField(max_length=64, unique=True)
+
+
 class CompletedDeadline(models.Model):
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
     phase = models.CharField(max_length=32)
