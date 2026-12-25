@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -95,6 +95,12 @@ class Event(models.Model):
             if deadline <= instant:
                 return phase
         return EventPhase.REGISTRATION
+
+    @property
+    def access_expires_at(self):
+        local_start = self.to_local_time(self.starts_at)
+        next_day = local_start + timedelta(days=1)
+        return next_day.replace(hour=23, minute=59, second=0, microsecond=0)
 
     def to_utc(self, local_time):
         # Django rejects ambiguous and nonexistent times during clock changes.

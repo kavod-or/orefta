@@ -2,21 +2,19 @@ import secrets
 
 from django.contrib.sessions.backends.db import SessionStore
 from django.shortcuts import redirect, render
+from django.utils.http import http_date
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .models import PersonalLink
-from .personal_links import link_for_token
+from .personal_links import active_link, link_for_token
 
 
 COOKIE_NAME = "orefta_access"
 
 
 def current_link(session):
-    return PersonalLink.objects.select_related("registration__event").filter(
-        pk=session.get("link_id")
-    ).first()
+    return active_link(pk=session.get("link_id"))
 
 
 def invalid_link(request):
@@ -26,10 +24,17 @@ def invalid_link(request):
 def open_registration(session, link):
     session.pop("pending_switch", None)
     session["link_id"] = link.pk
+    expires_at = link.registration.event.access_expires_at
+    session.set_expiry(expires_at)
     session.cycle_key()
     response = redirect("registration")
     response.set_cookie(
-        COOKIE_NAME, session.session_key, secure=True, httponly=True, samesite="Lax"
+        COOKIE_NAME,
+        session.session_key,
+        expires=http_date(expires_at.timestamp()),
+        secure=True,
+        httponly=True,
+        samesite="Lax",
     )
     return response
 
@@ -38,13 +43,15 @@ def confirm_switch(request, session):
     pending = session.get("pending_switch")
     if not pending or pending["id"] != request.POST.get("switch_id"):
         return invalid_link(request)
+    if not current_link(session):
+        return invalid_link(request)
 
     if request.POST.get("choice") == "cancel":
         del session["pending_switch"]
         session.save()
         return redirect("registration")
 
-    link = PersonalLink.objects.filter(pk=pending["link_id"]).first()
+    link = active_link(pk=pending["link_id"])
     if not link or request.POST.get("choice") != "switch":
         return invalid_link(request)
     return open_registration(session, link)

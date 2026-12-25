@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -12,6 +15,8 @@ from .test_worker import create_event
 
 class AccessTests(TestCase):
     def setUp(self):
+        self.clock = self.enterContext(patch("django.utils.timezone.now"))
+        self.clock.return_value = datetime(2027, 12, 1, tzinfo=UTC)
         self.event = create_event()
         self.first = Registration.objects.create(event=self.event)
         self.second = Registration.objects.create(event=self.event)
@@ -95,3 +100,44 @@ class AccessTests(TestCase):
             HTTP_ORIGIN="https://testserver",
         )
         self.assertEqual(response.status_code, 302)
+
+    def test_persistent_cookie_and_link_expire_at_the_local_cutoff(self):
+        cutoff = datetime(2027, 12, 25, 22, 59, tzinfo=UTC)
+        self.clock.return_value = cutoff - timedelta(seconds=1)
+        response = self.open_link(self.client, self.first_token)
+        cookie = response.cookies[COOKIE_NAME]
+        self.assertEqual(parsedate_to_datetime(cookie["expires"]), cutoff)
+        self.assertEqual(self.session_for(self.client).get_expiry_date(), cutoff)
+
+        restarted = Client()
+        restarted.cookies[COOKIE_NAME] = cookie.value
+        self.assertEqual(restarted.get("/anmeldung/", secure=True).status_code, 200)
+        self.clock.return_value = cutoff
+        self.assertEqual(restarted.get("/anmeldung/", secure=True).status_code, 403)
+        self.assertEqual(self.open_link(Client(), self.first_token).status_code, 403)
+
+    def test_cutoff_uses_local_calendar_date_and_offset_after_clock_change(self):
+        self.event.starts_at = datetime(2027, 3, 26, 23, 30, tzinfo=UTC)
+        self.assertEqual(
+            self.event.access_expires_at, datetime(2027, 3, 28, 21, 59, tzinfo=UTC)
+        )
+
+    def test_switch_confirmation_rechecks_the_target_event_cutoff(self):
+        self.event.starts_at += timedelta(days=1)
+        self.event.save()
+        earlier = create_event()
+        self.second.event = earlier
+        self.second.save()
+        self.open_link(self.client, self.first_token)
+        response = self.open_link(self.client, self.second_token)
+        self.clock.return_value = earlier.access_expires_at
+        choice = {"switch_id": response.context["switch_id"], "choice": "switch"}
+        self.assertEqual(self.client.post("/zugang/", choice, secure=True).status_code, 403)
+        self.assertEqual(self.session_for(self.client)["link_id"], self.first.personallink.pk)
+
+    def test_existing_session_respects_an_earlier_cutoff_after_rescheduling(self):
+        self.open_link(self.client, self.first_token)
+        self.event.starts_at -= timedelta(days=1)
+        self.event.save()
+        self.clock.return_value = self.event.access_expires_at
+        self.assertEqual(self.client.get("/anmeldung/", secure=True).status_code, 403)

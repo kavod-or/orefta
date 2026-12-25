@@ -4,6 +4,7 @@ from hashlib import sha256
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from .models import EmailJob, PersonalLink
 
@@ -18,10 +19,15 @@ def issue_personal_link(registration, origin):
     return f"{origin.rstrip('/')}/zugang/#{token}"
 
 
+def active_link(**lookup):
+    link = PersonalLink.objects.select_related("registration__event").filter(**lookup).first()
+    if link and timezone.now() < link.registration.event.access_expires_at:
+        return link
+    return None
+
+
 def link_for_token(token):
-    return PersonalLink.objects.select_related("registration").filter(
-        token_hash=sha256(token.encode()).hexdigest()
-    ).first()
+    return active_link(token_hash=sha256(token.encode()).hexdigest())
 
 
 def registration_for_token(token):
