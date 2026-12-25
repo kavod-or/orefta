@@ -11,6 +11,8 @@ from django.utils import translation
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
+from django.views.decorators.debug import sensitive_variables
+
 from .models import EmailJob, EventPhase
 from .personal_links import registration_for_token
 
@@ -33,6 +35,7 @@ def registration_closed_message(job):
     return build_message(job, subject, body)
 
 
+@sensitive_variables("link")
 def personal_link_message(job):
     if not job.encrypted_link:
         raise ValueError("Missing delivery copy.")

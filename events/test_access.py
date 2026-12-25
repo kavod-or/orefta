@@ -10,6 +10,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.core import mail
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.views.debug import ExceptionReporter
 
 from security.models import SecurityKey
 
@@ -122,6 +123,8 @@ class AccessTests(TestCase):
         client = Client(enforce_csrf_checks=True)
         response = client.get("/zugang/", secure=True)
         self.assertContains(response, "events/access.js")
+        self.assertEqual(response.headers["Referrer-Policy"], "same-origin")
+        self.assertContains(response, '<meta name="referrer" content="same-origin">')
         self.assertEqual(self.open_link(client, self.first_token).status_code, 403)
         response = client.post(
             "/zugang/",
@@ -315,3 +318,30 @@ class AccessTests(TestCase):
                 replace_link(link.pk, str(job.pk))
         link.refresh_from_db()
         self.assertIsNotNone(link.revoked_at)
+
+    def test_token_is_absent_from_logs_errors_and_redirects(self):
+        token = self.first_token
+        with self.assertLogs("django.request", level="WARNING") as logs:
+            invalid = self.open_link(Client(), token + "invalid")
+            denied = self.open_link(Client(enforce_csrf_checks=True), token)
+            success = self.open_link(self.client, token)
+        self.assertEqual(invalid.status_code, 403)
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(success.status_code, 302)
+        for response in (invalid, denied, success):
+            self.assertNotContains(response, token, status_code=response.status_code)
+            self.assertNotIn(token, str(response.headers))
+        self.assertNotIn(token, "".join(logs.output))
+
+    def test_token_is_hidden_in_exception_reports_even_in_local_debug_mode(self):
+        for debug in (True, False):
+            with self.subTest(debug=debug), override_settings(DEBUG=debug):
+                client = Client(raise_request_exception=False)
+                with patch("events.personal_links.active_link", side_effect=RuntimeError):
+                    with self.assertLogs("django.request", level="ERROR") as logs:
+                        response = self.open_link(client, self.first_token)
+                self.assertEqual(response.status_code, 500)
+                reporter = ExceptionReporter(response.wsgi_request, *response.exc_info)
+                self.assertNotIn(self.first_token, "".join(logs.output))
+                self.assertFalse(self.first_token in reporter.get_traceback_text())
+                self.assertFalse(self.first_token in response.content.decode())

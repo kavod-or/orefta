@@ -7,10 +7,12 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 
 from .models import EmailJob, PersonalLink
 
 
+@sensitive_variables("token")
 def issue_personal_link(registration, origin):
     """Build the link using the configured public origin, never a request header."""
     token = secrets.token_urlsafe(32)
@@ -34,16 +36,19 @@ def revoke_link(link):
     )
 
 
+@sensitive_variables("token")
 def link_for_token(token):
     return active_link(token_hash=sha256(token.encode()).hexdigest())
 
 
+@sensitive_variables("token")
 def registration_for_token(token):
     link = link_for_token(token)
     return link.registration if link else None
 
 
 @transaction.atomic
+@sensitive_variables("link")
 def queue_personal_link(registration, recipient, origin):
     link = issue_personal_link(registration, origin)
     return EmailJob.objects.create(

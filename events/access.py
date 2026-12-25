@@ -3,6 +3,7 @@ import secrets
 from django.contrib.sessions.backends.db import SessionStore
 from django.shortcuts import redirect, render
 from django.utils.http import http_date
+from django.views.debug import SafeExceptionReporterFilter
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
@@ -11,6 +12,12 @@ from .personal_links import active_link, link_for_token
 
 
 COOKIE_NAME = "orefta_access"
+
+
+class AccessExceptionFilter(SafeExceptionReporterFilter):
+    def is_active(self, request):
+        # Personal links must stay private even in local debug reports.
+        return True
 
 
 def current_link(session):
@@ -61,6 +68,7 @@ def confirm_switch(request, session):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("token")
 def access(request):
+    request.exception_reporter_filter = AccessExceptionFilter()
     if request.method == "GET":
         return render(request, "access.html")
 
