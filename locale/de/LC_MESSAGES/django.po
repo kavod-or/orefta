@@ -82,3 +82,33 @@ msgstr "Orefta – Die Anmeldung für %(title)s ist geschlossen"
 
 msgid "Task allocation runs until %(date)s at %(time)s."
 msgstr "Die Aufgabenverteilung läuft bis zum %(date)s um %(time)s Uhr."
+
+msgid "Failed email"
+msgstr "Fehlgeschlagene E-Mail"
+
+msgid "Failed emails"
+msgstr "Fehlgeschlagene E-Mails"
+
+msgid "Recipient address rejected"
+msgstr "Empfängeradresse abgelehnt"
+
+msgid "Four attempts unsuccessful"
+msgstr "Vier Versuche erfolglos"
+
+msgid "Delivery failed"
+msgstr "Zustellung fehlgeschlagen"
+
+msgid "Recipient"
+msgstr "Empfängeradresse"
+
+msgid "Trigger"
+msgstr "Anlass"
+
+msgid "Last attempt"
+msgstr "Letzter Versuch"
+
+msgid "Attempts"
+msgstr "Versuche"
+
+msgid "Failure reason"
+msgstr "Fehlergrund"

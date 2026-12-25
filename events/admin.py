@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
-from .models import Event
+from .models import EmailJob, Event, EventPhase
 
 
 class EventForm(forms.ModelForm):
@@ -71,3 +71,57 @@ class EventAdmin(admin.ModelAdmin):
     @admin.display(description=_("Start of the celebration"), ordering="starts_at")
     def local_start(self, event):
         return event.to_local_time(event.starts_at).strftime("%d.%m.%Y %H:%M")
+
+
+@admin.register(EmailJob)
+class FailedEmailAdmin(admin.ModelAdmin):
+    list_display = (
+        "celebration", "address", "reason_for_email", "last_attempt", "attempt_count", "reason"
+    )
+    readonly_fields = list_display
+    fields = list_display
+    list_display_links = None
+    actions = None
+    ordering = ("-last_attempt_at", "-pk")
+    empty_value_display = "–"
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(
+            status=EmailJob.Status.FAILED
+        ).select_related("event")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description=_("Celebration"), ordering="event__title")
+    def celebration(self, job):
+        return job.event.title
+
+    @admin.display(description=_("Recipient"), ordering="recipient")
+    def address(self, job):
+        return job.recipient
+
+    @admin.display(description=_("Trigger"))
+    def reason_for_email(self, job):
+        if job.trigger == EventPhase.TASK_ALLOCATION:
+            return _("Registration deadline")
+        return job.trigger
+
+    @admin.display(description=_("Last attempt"), ordering="last_attempt_at")
+    def last_attempt(self, job):
+        if job.last_attempt_at is not None:
+            return job.event.to_local_time(job.last_attempt_at).strftime("%d.%m.%Y %H:%M %Z")
+
+    @admin.display(description=_("Attempts"), ordering="attempts")
+    def attempt_count(self, job):
+        return job.attempts
+
+    @admin.display(description=_("Failure reason"))
+    def reason(self, job):
+        return job.get_failure_reason_display() or _("Delivery failed")

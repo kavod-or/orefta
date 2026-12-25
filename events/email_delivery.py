@@ -61,21 +61,35 @@ def deliver_job(job_id, instant):
         return False
 
     job.attempts += 1
+    job.last_attempt_at = instant
+    job.failure_reason = ""
     job.next_attempt_at = None
     try:
         sent = registration_closed_message(job).send() == 1
     except (OSError, ValueError) as error:
         sent = False
-        if is_temporary_failure(error) and job.attempts <= len(RETRY_DELAYS):
-            job.next_attempt_at = instant + RETRY_DELAYS[job.attempts - 1]
+        if is_temporary_failure(error):
+            if job.attempts <= len(RETRY_DELAYS):
+                job.next_attempt_at = instant + RETRY_DELAYS[job.attempts - 1]
+            else:
+                job.failure_reason = EmailJob.FailureReason.RETRIES_EXHAUSTED
+        elif isinstance(error, SMTPRecipientsRefused):
+            job.failure_reason = EmailJob.FailureReason.RECIPIENT_REJECTED
 
     if sent:
         job.status = EmailJob.Status.SENT
         job.sent_at = instant
     elif job.next_attempt_at is None:
         job.status = EmailJob.Status.FAILED
+        if not job.failure_reason:
+            job.failure_reason = EmailJob.FailureReason.DELIVERY_FAILED
 
-    job.save(update_fields=["attempts", "status", "sent_at", "next_attempt_at"])
+    job.save(
+        update_fields=[
+            "attempts", "status", "sent_at", "next_attempt_at",
+            "last_attempt_at", "failure_reason",
+        ]
+    )
     return sent
 
 

@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from security.models import SecurityKey
 
-from .models import Event
+from .models import EmailJob, Event, EventPhase
 
 
 class EventAdminTests(TestCase):
@@ -99,3 +99,45 @@ class EventAdminTests(TestCase):
         session.pop("verified_key_id")
         session.save()
         self.assertEqual(self.client.get(self.add_url).status_code, 302)
+
+
+    def test_failed_email_list_is_read_only_and_excludes_other_jobs(self):
+        event = self.create_event()
+        url = reverse("admin:events_emailjob_changelist")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.staff.user_permissions.add(
+            Permission.objects.get(content_type__app_label="events", codename="view_emailjob")
+        )
+        failed = EmailJob.objects.create(
+            event=event,
+            recipient="rejected@example.org",
+            trigger=EventPhase.TASK_ALLOCATION,
+            status=EmailJob.Status.FAILED,
+            failure_reason=EmailJob.FailureReason.RECIPIENT_REJECTED,
+            attempts=1,
+            last_attempt_at=event.registration_deadline,
+        )
+        for status in (EmailJob.Status.SENT, EmailJob.Status.PENDING):
+            EmailJob.objects.create(
+                event=event,
+                recipient=f"{status}@example.org",
+                trigger=EventPhase.TASK_ALLOCATION,
+                status=status,
+            )
+
+        listing = self.client.get(url)
+        self.assertContains(listing, "Fehlgeschlagene E-Mails")
+        self.assertContains(listing, "rejected@example.org")
+        self.assertContains(listing, "Empfängeradresse abgelehnt")
+        self.assertContains(listing, "Anmeldeschluss")
+        self.assertContains(listing, "01.12.2027 18:00 CET")
+        self.assertContains(listing, event.title)
+        self.assertNotContains(listing, "pending@example.org")
+        self.assertNotContains(listing, "sent@example.org")
+        self.assertEqual(listing.context["cl"].result_count, 1)
+        self.assertEqual(self.client.get(reverse("admin:events_emailjob_add")).status_code, 403)
+        change_url = reverse("admin:events_emailjob_change", args=[failed.pk])
+        self.assertEqual(self.client.post(change_url, {}).status_code, 403)
+        delete_url = reverse("admin:events_emailjob_delete", args=[failed.pk])
+        self.assertEqual(self.client.post(delete_url, {"post": "yes"}).status_code, 403)
+        self.assertTrue(EmailJob.objects.filter(pk=failed.pk).exists())

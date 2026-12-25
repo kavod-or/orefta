@@ -218,6 +218,8 @@ class EmailJobTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, EmailJob.Status.FAILED)
         self.assertEqual(job.attempts, 4)
+        self.assertEqual(job.last_attempt_at, instant)
+        self.assertEqual(job.failure_reason, EmailJob.FailureReason.RETRIES_EXHAUSTED)
         self.assertIsNone(job.next_attempt_at)
 
     def test_permanent_rejection_is_not_retried(self):
@@ -231,6 +233,8 @@ class EmailJobTests(TestCase):
 
         job = EmailJob.objects.get()
         self.assertEqual(job.status, EmailJob.Status.FAILED)
+        self.assertEqual(job.last_attempt_at, start)
+        self.assertEqual(job.failure_reason, EmailJob.FailureReason.RECIPIENT_REJECTED)
         self.assertIsNone(job.next_attempt_at)
 
     def test_server_reply_controls_retry_even_for_oserror_subclasses(self):

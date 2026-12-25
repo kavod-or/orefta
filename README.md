@@ -52,11 +52,13 @@ docker compose exec web python manage.py shell -c "from django.contrib.auth impo
 docker compose exec web python manage.py changepassword organizer
 ```
 
-For an existing account, run only the second command. Set the password at the interactive prompt. The account has no user or group management permissions. Grant the organizer permission to view, add and edit celebrations after migrations. Replace `organizer` with the staff username.
+For an existing account, run only the second command. Set the password at the interactive prompt. The account has no user or group management permissions. Grant the organizer permission to view, add and edit celebrations and read failed emails after migrations. Replace `organizer` with the staff username.
 
 ```sh
-docker compose exec web python manage.py shell -c "from django.contrib.auth import get_user_model; from django.contrib.auth.models import Permission; user = get_user_model().objects.get(username='organizer', is_staff=True); user.user_permissions.add(*Permission.objects.filter(content_type__app_label='events', codename__in=['view_event', 'add_event', 'change_event']))"
+docker compose exec web python manage.py shell -c "from django.contrib.auth import get_user_model; from django.contrib.auth.models import Permission; user = get_user_model().objects.get(username='organizer', is_staff=True); user.user_permissions.add(*Permission.objects.filter(content_type__app_label='events', codename__in=['view_event', 'add_event', 'change_event', 'view_emailjob']))"
 ```
+
+The [failed emails list](http://localhost:8000/admin/events/emailjob/) is read-only and excludes pending and sent jobs.
 
 Open [Celebrations](http://localhost:8000/admin/events/event/) after signing in with a security key. Dates are shown in the celebration's time zone. Changing only the zone preserves the scheduled instants. Any dates edited in the same submission use the selected zone.
 

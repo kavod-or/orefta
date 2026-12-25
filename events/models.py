@@ -129,6 +129,11 @@ class EmailJob(models.Model):
         SENT = "sent"
         FAILED = "failed"
 
+    class FailureReason(models.TextChoices):
+        RECIPIENT_REJECTED = "recipient_rejected", _("Recipient address rejected")
+        RETRIES_EXHAUSTED = "retries_exhausted", _("Four attempts unsuccessful")
+        DELIVERY_FAILED = "delivery_failed", _("Delivery failed")
+
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
     recipient = models.EmailField()
     trigger = models.CharField(max_length=64)
@@ -139,3 +144,9 @@ class EmailJob(models.Model):
     attempts = models.PositiveIntegerField(default=0)
     sent_at = models.DateTimeField(null=True, blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    failure_reason = models.CharField(max_length=32, choices=FailureReason, blank=True)
+
+    class Meta:
+        verbose_name = _("Failed email")
+        verbose_name_plural = _("Failed emails")
