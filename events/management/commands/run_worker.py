@@ -37,11 +37,13 @@ class Command(BaseCommand):
         self.stdout.write(f"Events checked: {len(events)}")
 
         deadlines = due_deadlines(events, instant)
+        completed = 0
         for deadline in deadlines:
             if not complete_deadline(deadline):
                 continue
+            completed += 1
             self.stdout.write(
                 f"Due {deadline.scheduled_at.isoformat()}: "
                 f"event {deadline.event_id}, {deadline.phase}"
             )
-        self.stdout.write(f"Deadlines due: {len(deadlines)}")
+        self.stdout.write(f"Deadlines due: {completed}")

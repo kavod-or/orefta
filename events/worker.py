@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 from django.db import transaction
 
-from .models import CompletedDeadline, EventPhase
+from .models import CompletedDeadline, Event, EventPhase
 
 
 class DueDeadline(NamedTuple):
@@ -25,6 +25,15 @@ def due_deadlines(events, instant):
 
 @transaction.atomic
 def complete_deadline(deadline):
+    # The event exists before the first completion and provides a shared lock.
+    event = Event.objects.select_for_update().filter(pk=deadline.event_id).first()
+    if event is None:
+        return False
+
+    # A schedule edit may have committed between selection and locking.
+    if (deadline.scheduled_at, deadline.phase) not in event.phase_transitions():
+        return False
+
     # The phase identifies the deadline even if its scheduled time changes.
     _, created = CompletedDeadline.objects.get_or_create(
         event_id=deadline.event_id,

@@ -1,25 +1,29 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from io import StringIO
+from threading import Barrier
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError
-from django.test import TestCase
+from django.db import DatabaseError, connections
+from django.test import TestCase, TransactionTestCase
 
 from .models import CompletedDeadline, Event, EventPhase
+from .worker import complete_deadline, due_deadlines
+
+
+def create_event():
+    return Event.objects.create(
+        title="Christmas 2027",
+        registration_deadline=datetime(2027, 12, 1, 17, tzinfo=UTC),
+        task_deadline=datetime(2027, 12, 10, 17, tzinfo=UTC),
+        announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
+        starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
+    )
 
 
 class WorkerCommandTests(TestCase):
-    def create_event(self):
-        return Event.objects.create(
-            title="Christmas 2027",
-            registration_deadline=datetime(2027, 12, 1, 17, tzinfo=UTC),
-            task_deadline=datetime(2027, 12, 10, 17, tzinfo=UTC),
-            announcement_at=datetime(2027, 12, 22, 17, tzinfo=UTC),
-            starts_at=datetime(2027, 12, 24, 17, tzinfo=UTC),
-        )
-
     def run_cycle(self, *args):
         output = StringIO()
         call_command("run_worker", *args, stdout=output)
@@ -32,7 +36,7 @@ class WorkerCommandTests(TestCase):
         self.assertIn("Deadlines due: 0", output)
 
     def test_cycle_uses_the_supplied_time_for_each_event(self):
-        event = self.create_event()
+        event = create_event()
         before = self.run_cycle("--at", "2027-12-01T16:59:59Z")
         at_deadline = self.run_cycle("--at", "2027-12-01T18:00:00+01:00")
         self.assertIn(f"Event {event.pk}: registration", before)
@@ -72,7 +76,7 @@ class WorkerCommandTests(TestCase):
         self.assertIn(f"Due 2027-12-25T17:00:00+00:00: event {later.pk}, celebration", after_both)
 
     def test_completed_deadline_stays_complete_after_rescheduling(self):
-        event = self.create_event()
+        event = create_event()
         self.run_cycle("--at", "2027-12-01T17:00:00Z")
         completed = CompletedDeadline.objects.get(event=event)
         self.assertEqual(completed.phase, EventPhase.TASK_ALLOCATION)
@@ -87,7 +91,7 @@ class WorkerCommandTests(TestCase):
         self.assertEqual(CompletedDeadline.objects.count(), 1)
 
     def test_failed_transaction_leaves_deadline_pending_for_retry(self):
-        event = self.create_event()
+        event = create_event()
         save_completion = CompletedDeadline.objects.get_or_create
 
         def fail_after_write(**kwargs):
@@ -113,3 +117,36 @@ class WorkerCommandTests(TestCase):
         for value in ("invalid", "2027-12-01T18:00:00"):
             with self.subTest(value=value), self.assertRaises(CommandError):
                 self.run_cycle("--at", value)
+
+
+class ConcurrentWorkerTests(TransactionTestCase):
+    def test_two_workers_complete_the_same_deadline_only_once(self):
+        event = create_event()
+        selected = Barrier(2)
+
+        def run_worker():
+            try:
+                # Both workers must see the same pending deadline before either writes.
+                deadline, = due_deadlines(Event.objects.all(), event.registration_deadline)
+                selected.wait(timeout=10)
+                return complete_deadline(deadline)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            workers = [pool.submit(run_worker) for _ in range(2)]
+            results = [worker.result(timeout=15) for worker in workers]
+
+        self.assertCountEqual(results, [True, False])
+        self.assertEqual(CompletedDeadline.objects.filter(event=event).count(), 1)
+
+    def test_rescheduled_deadline_is_rechecked_before_completion(self):
+        event = create_event()
+        deadline, = due_deadlines([event], event.registration_deadline)
+        event.registration_deadline = datetime(2027, 12, 2, 17, tzinfo=UTC)
+        event.save(update_fields=["registration_deadline"])
+
+        self.assertFalse(complete_deadline(deadline))
+        self.assertFalse(CompletedDeadline.objects.exists())
+        current, = due_deadlines([event], event.registration_deadline)
+        self.assertTrue(complete_deadline(current))
