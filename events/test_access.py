@@ -46,6 +46,29 @@ class AccessTests(TestCase):
             self.assertContains(device.get("/anmeldung/", secure=True), self.event.title)
         self.assertNotEqual(devices[0].cookies[COOKIE_NAME], devices[1].cookies[COOKIE_NAME])
 
+    def test_session_denies_direct_requests_for_another_registration(self):
+        other_event = create_event()
+        other_event.title = "Another celebration"
+        other_event.save()
+        self.second.event = other_event
+        self.second.save()
+
+        self.open_link(self.client, self.first_token)
+        other_client = Client()
+        self.open_link(other_client, self.second_token)
+        self.assertContains(other_client.get("/anmeldung/", secure=True), other_event.title)
+
+        response = self.client.get(
+            "/anmeldung/", {"registration_id": self.second.pk}, secure=True
+        )
+        self.assertNotContains(response, other_event.title, status_code=403)
+        response = self.client.get(f"/anmeldung/{self.second.pk}/", secure=True)
+        self.assertNotContains(response, other_event.title, status_code=404)
+
+        response = self.client.get("/anmeldung/", secure=True)
+        self.assertContains(response, self.event.title)
+        self.assertNotContains(response, other_event.title)
+
     def test_switch_requires_confirmation_and_cancel_keeps_the_current_registration(self):
         self.open_link(self.client, self.first_token)
         response = self.open_link(self.client, self.second_token)

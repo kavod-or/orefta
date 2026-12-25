@@ -85,6 +85,10 @@ def access(request):
 @never_cache
 @require_GET
 def registration_page(request):
+    # Only the verified session may select a registration.
+    if "registration_id" in request.GET:
+        return invalid_link(request)
+
     session = SessionStore(session_key=request.COOKIES.get(COOKIE_NAME))
     link = current_link(session)
     if not link:
