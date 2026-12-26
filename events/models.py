@@ -125,13 +125,18 @@ class Event(models.Model):
 
 class RegistrationQuerySet(models.QuerySet):
     def eligible_for_draw(self, event):
-        return self.filter(event=event, email_confirmed_at__lt=event.registration_cutoff())
+        return self.filter(
+            event=event, cancelled_at__isnull=True,
+            email_confirmed_at__lt=event.registration_cutoff(),
+        )
 
 
 class Registration(models.Model):
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
     email = models.EmailField(null=True)
     email_confirmed_at = models.DateTimeField(null=True, editable=False)
+    cancelled_at = models.DateTimeField(null=True, editable=False)
+    revision = models.PositiveBigIntegerField(default=0, editable=False)
 
     objects = RegistrationQuerySet.as_manager()
 
@@ -141,6 +146,12 @@ class Registration(models.Model):
                 Upper("email"), "event", name="unique_registration_email_per_event"
             )
         ]
+
+    def is_open_for_changes(self, cutoff=None):
+        if self.cancelled_at is not None:
+            return False
+        cutoff = cutoff or self.event.registration_cutoff()
+        return timezone.now() < min(cutoff, self.event.access_expires_at)
 
     def confirm_email(self):
         if self.email_confirmed_at is not None:
@@ -261,6 +272,7 @@ class CompletedDeadline(models.Model):
 
 class EmailJob(models.Model):
     PERSONAL_LINK = "personal_link"
+    HOST_CANCELLATION = "host_cancellation"
 
     class Status(models.TextChoices):
         PENDING = "pending"

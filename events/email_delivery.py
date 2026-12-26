@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from django.views.decorators.debug import sensitive_variables
 
-from .models import EmailJob, EventPhase
+from .models import EmailJob, EventPhase, HostRegistration
 from .personal_links import registration_for_token
 
 
@@ -62,6 +62,22 @@ def personal_link_message(job):
     return build_message(job, subject, f"{body}\n\n{link}")
 
 
+def host_cancellation_message(job):
+    host = HostRegistration.objects.filter(
+        registration_id=job.registration_id, registration__event_id=job.event_id,
+        registration__cancelled_at__isnull=False,
+    ).first()
+    if not host:
+        raise ValueError("Missing cancelled host registration.")
+
+    with translation.override(settings.LANGUAGE_CODE):
+        subject = _("Orefta – Host cancellation for %(title)s") % {"title": job.event.title}
+        body = _("%(name)s has cancelled their host registration.") % {
+            "name": f"{host.first_name} {host.last_name}",
+        }
+    return build_message(job, subject, body)
+
+
 def build_message(job, subject, body):
     domain = parseaddr(settings.DEFAULT_FROM_EMAIL)[1].split("@")[-1]
     return EmailMessage(
@@ -75,6 +91,7 @@ def build_message(job, subject, body):
 MESSAGE_BUILDERS = {
     EventPhase.TASK_ALLOCATION: registration_closed_message,
     EmailJob.PERSONAL_LINK: personal_link_message,
+    EmailJob.HOST_CANCELLATION: host_cancellation_message,
 }
 
 

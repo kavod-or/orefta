@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from django.core.validators import validate_email
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
@@ -69,6 +71,8 @@ USE_TZ = True
 TIME_ZONE = "UTC"
 
 STATIC_URL = "/static/"
+ADMIN_NOTIFICATION_EMAIL = os.environ["ADMIN_NOTIFICATION_EMAIL"].strip()
+validate_email(ADMIN_NOTIFICATION_EMAIL)
 DEFAULT_FROM_EMAIL = "Orefta <orefta@localhost>"
 EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
 EMAIL_FILE_PATH = BASE_DIR / "local-mail"

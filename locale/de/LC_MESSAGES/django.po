@@ -313,3 +313,92 @@ msgstr "Deine Anmeldung wurde gespeichert."
 
 msgid "Open the personal link in your email before %(deadline)s to enter the draw."
 msgstr "Öffne den persönlichen Link in deiner E-Mail vor dem %(deadline)s Uhr, damit du an der Auslosung teilnimmst."
+
+msgid "Host"
+msgstr "Gastgeber"
+
+msgid "Guest"
+msgstr "Gast"
+
+msgid "Additional guests"
+msgstr "Zusätzliche Gäste"
+
+msgid "Group members"
+msgstr "Gruppenmitglieder"
+
+msgid "Available seats"
+msgstr "Freie Plätze"
+
+msgid "Requested seats"
+msgstr "Angefragte Plätze"
+
+msgid "Edit registration"
+msgstr "Anmeldung bearbeiten"
+
+msgid "Save changes"
+msgstr "Änderungen speichern"
+
+msgid "Your changes have been saved."
+msgstr "Deine Änderungen wurden gespeichert."
+
+msgid "The registration deadline has passed."
+msgstr "Die Anmeldefrist ist abgelaufen."
+
+msgid "Check the group members and try again."
+msgstr "Prüfe die Gruppenmitglieder und versuche es erneut."
+
+msgid "Cancel registration"
+msgstr "Anmeldung absagen"
+
+msgid "Do you want to cancel your registration as a host? The organizer will be notified."
+msgstr "Möchtest du als Gastgeber absagen? Die Organisation wird benachrichtigt."
+
+msgid "Do you want to cancel the registration for the entire group?"
+msgstr "Möchtest du die Anmeldung für die gesamte Gruppe absagen?"
+
+msgid "Do you want to cancel your registration as a guest?"
+msgstr "Möchtest du als Gast absagen?"
+
+msgid "You cannot undo this cancellation."
+msgstr "Du kannst diese Absage nicht rückgängig machen."
+
+msgid "Confirm cancellation"
+msgstr "Absage bestätigen"
+
+msgid "Keep registration"
+msgstr "Anmeldung behalten"
+
+msgid "This registration has been cancelled."
+msgstr "Diese Anmeldung wurde abgesagt."
+
+msgid "Host cancellation"
+msgstr "Absage eines Gastgebers"
+
+msgid "Orefta – Host cancellation for %(title)s"
+msgstr "Orefta – Gastgeberabsage für %(title)s"
+
+msgid "%(name)s has cancelled their host registration."
+msgstr "%(name)s hat als Gastgeber abgesagt."
+
+msgid "Remove %(first_name)s %(last_name)s from the group"
+msgstr "%(first_name)s %(last_name)s aus der Gruppe abmelden"
+
+msgid "Do you want to remove %(first_name)s %(last_name)s from the group?"
+msgstr "Möchtest du %(first_name)s %(last_name)s aus der Gruppe abmelden?"
+
+msgid "The rest of the group stays registered."
+msgstr "Die übrigen Gruppenmitglieder bleiben angemeldet."
+
+msgid "The group member has been removed."
+msgstr "Die Person wurde abgemeldet."
+
+msgid "Cancel participation"
+msgstr "Person abmelden"
+
+msgid "One person will remain in the group."
+msgid_plural "%(count)s people will remain in the group."
+msgstr[0] "Eine Person bleibt angemeldet."
+msgstr[1] "%(count)s Personen bleiben angemeldet."
+
+msgid "This registration has changed. Please review the current details and try again."
+msgstr "Die Anmeldung wurde inzwischen geändert. Prüfe die aktuellen Angaben und versuche es erneut."
