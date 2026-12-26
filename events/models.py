@@ -293,6 +293,33 @@ class FrozenRegistration(models.Model):
         ]
 
 
+class Allocation(models.Model):
+    """A completed draw, including an event with no guests."""
+
+    deadline = models.OneToOneField(CompletedDeadline, on_delete=models.CASCADE)
+
+
+class GroupAssignmentQuerySet(models.QuerySet):
+    def pending_venues(self):
+        return self.filter(host__isnull=True)
+
+    def pending_rides(self):
+        return self.filter(group__travel=Travel.REQUEST, driver__isnull=True)
+
+
+class GroupAssignment(models.Model):
+    allocation = models.ForeignKey(Allocation, on_delete=models.CASCADE, related_name="assignments")
+    group = models.OneToOneField(FrozenRegistration, on_delete=models.CASCADE)
+    host = models.ForeignKey(
+        FrozenRegistration, on_delete=models.SET_NULL, null=True, related_name="hosted_groups",
+    )
+    driver = models.ForeignKey(
+        FrozenRegistration, on_delete=models.SET_NULL, null=True, related_name="passengers",
+    )
+
+    objects = GroupAssignmentQuerySet.as_manager()
+
+
 class EmailJob(models.Model):
     PERSONAL_LINK = "personal_link"
     HOST_CANCELLATION = "host_cancellation"
