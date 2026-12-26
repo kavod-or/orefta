@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Floor, Upper
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -153,12 +153,17 @@ class Registration(models.Model):
         cutoff = cutoff or self.event.registration_cutoff()
         return timezone.now() < min(cutoff, self.event.access_expires_at)
 
+    @transaction.atomic
     def confirm_email(self):
         if self.email_confirmed_at is not None:
             return
 
+        # Check the current cutoff after waiting for the worker or a schedule edit.
+        event = Event.objects.select_for_update().filter(pk=self.event_id).first()
+        if event is None:
+            return
         confirmed_at = timezone.now()
-        if confirmed_at < self.event.registration_cutoff():
+        if confirmed_at < event.registration_cutoff():
             Registration.objects.filter(pk=self.pk, email_confirmed_at__isnull=True).update(
                 email_confirmed_at=confirmed_at
             )
@@ -266,6 +271,24 @@ class CompletedDeadline(models.Model):
             models.UniqueConstraint(
                 fields=["event", "phase"],
                 name="unique_completed_deadline_per_event",
+            )
+        ]
+
+
+class FrozenRegistration(models.Model):
+    """Draw input at registration close, independent of subsequent participant changes."""
+
+    deadline = models.ForeignKey(CompletedDeadline, on_delete=models.CASCADE)
+    registration = models.ForeignKey(Registration, on_delete=models.CASCADE)
+    host_capacity = CapacityField(null=True)
+    group_size = models.PositiveIntegerField(null=True)
+    travel = models.CharField(max_length=16, choices=Travel.choices, null=True)
+    seats = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["deadline", "registration"], name="unique_frozen_registration"
             )
         ]
 

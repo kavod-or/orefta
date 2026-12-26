@@ -15,7 +15,10 @@ from django.db import DatabaseError, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 
 from .email_delivery import registration_closed_message
-from .models import CompletedDeadline, EmailJob, Event, EventPhase, Registration
+from .models import (
+    CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, GroupMember,
+    GuestRegistration, HostRegistration, Registration, Travel,
+)
 from .worker import EmailRecipient, complete_deadline, due_deadlines
 
 
@@ -291,6 +294,100 @@ class WorkerLoopTests(TransactionTestCase):
         self.assertIn("Deadlines due: 0", output.getvalue())
         self.assertIn("Deadlines due: 1", output.getvalue())
         self.assertEqual(CompletedDeadline.objects.count(), 1)
+
+
+class FrozenRegistrationTests(TestCase):
+    def setUp(self):
+        self.event = create_event()
+        self.cutoff = self.event.registration_deadline
+        self.before = self.cutoff - timedelta(seconds=1)
+        self.deadline, = due_deadlines([self.event], self.cutoff)
+
+    def test_freeze_only_active_roles_and_keep_original_draw_inputs(self):
+        def register(confirmed=self.before, cancelled=None):
+            return Registration.objects.create(
+                event=self.event, email_confirmed_at=confirmed, cancelled_at=cancelled,
+            )
+
+        host = HostRegistration.objects.create(registration=register(), capacity=4)
+        guest = GuestRegistration.objects.create(registration=register(), travel=Travel.REQUEST, seats=2)
+        GroupMember.objects.create(guest=guest, first_name="Ada", last_name="Meyer")
+        GuestRegistration.objects.create(registration=register(confirmed=None))
+        GuestRegistration.objects.create(registration=register(confirmed=self.cutoff))
+        GuestRegistration.objects.create(registration=register(cancelled=self.before))
+        GuestRegistration.objects.create(registration=Registration.objects.create(
+            event=create_event(), email_confirmed_at=self.before,
+        ))
+
+        self.assertTrue(complete_deadline(self.deadline))
+        host.capacity = 1
+        host.save()
+        guest.members.all().delete()
+        guest.travel = Travel.INDEPENDENT
+        guest.seats = None
+        guest.save()
+        self.assertFalse(complete_deadline(self.deadline))
+
+        frozen = CompletedDeadline.objects.get().frozenregistration_set
+        self.assertEqual(frozen.count(), 2)
+        self.assertEqual(frozen.get(registration=host.registration).host_capacity, 4)
+        group = frozen.get(registration=guest.registration)
+        self.assertEqual((group.group_size, group.travel, group.seats), (2, Travel.REQUEST, 2))
+
+    def test_failed_freeze_rolls_back_completion_and_allows_retry(self):
+        with patch.object(FrozenRegistration.objects, "bulk_create", side_effect=DatabaseError):
+            with self.assertRaises(DatabaseError):
+                complete_deadline(self.deadline)
+        self.assertFalse(CompletedDeadline.objects.exists())
+        self.assertTrue(complete_deadline(self.deadline))
+
+
+class ConcurrentConfirmationTests(TransactionTestCase):
+    def setUp(self):
+        self.event = create_event()
+        self.registration = Registration.objects.create(event=self.event)
+        GuestRegistration.objects.create(registration=self.registration)
+        self.deadline, = due_deadlines([self.event], self.event.registration_deadline)
+        self.waiting = Barrier(2)
+        self.clock = self.enterContext(patch("django.utils.timezone.now"))
+        self.clock.return_value = self.event.registration_deadline - timedelta(seconds=1)
+
+    def run_in_parallel(self, action, *args):
+        # Signal just before the second connection requests the event lock.
+        def wait_for_lock(execute, sql, params, many, context):
+            if "FOR UPDATE" in sql:
+                self.waiting.wait(timeout=10)
+            return execute(sql, params, many, context)
+
+        try:
+            with connections["default"].execute_wrapper(wait_for_lock):
+                return action(*args)
+        finally:
+            connections.close_all()
+
+    def test_confirmation_waiting_for_worker_rechecks_cutoff(self):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                self.assertTrue(complete_deadline(self.deadline))
+                job = pool.submit(self.run_in_parallel, self.registration.confirm_email)
+                self.waiting.wait(timeout=10)
+                self.clock.return_value = self.event.registration_deadline
+            job.result(timeout=15)
+
+        self.registration.refresh_from_db()
+        self.assertIsNone(self.registration.email_confirmed_at)
+        self.assertFalse(FrozenRegistration.objects.exists())
+
+    def test_worker_includes_confirmation_committed_while_waiting(self):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                self.registration.confirm_email()
+                self.clock.return_value = self.event.registration_deadline
+                job = pool.submit(self.run_in_parallel, complete_deadline, self.deadline)
+                self.waiting.wait(timeout=10)
+            self.assertTrue(job.result(timeout=15))
+
+        self.assertEqual(FrozenRegistration.objects.get().registration, self.registration)
 
 
 class ConcurrentWorkerTests(TransactionTestCase):

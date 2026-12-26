@@ -12,7 +12,7 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from .models import (
-    CompletedDeadline, EmailJob, EventPhase, GroupMember, GuestRegistration,
+    CompletedDeadline, EmailJob, EventPhase, FrozenRegistration, GroupMember, GuestRegistration,
     HostRegistration, PersonalLink, Registration, Travel,
 )
 from .personal_links import issue_personal_link, revoke_link
@@ -762,6 +762,8 @@ class ConcurrentRegistrationTests(RegistrationFixture, TransactionTestCase):
         self.registration.refresh_from_db()
         self.assertEqual(self.registration.revision, 0)
         self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        frozen = FrozenRegistration.objects.get(registration=self.registration)
+        self.assertEqual(frozen.group_size, 1)
         self.event.registration_deadline = self.event.task_deadline
         self.event.save(update_fields=["registration_deadline"])
         self.assertRedirects(self.client.post(self.edit, data, secure=True), self.summary)

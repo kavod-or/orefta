@@ -2,8 +2,11 @@ from datetime import datetime
 from typing import NamedTuple
 
 from django.db import transaction
+from django.db.models import Count
 
-from .models import CompletedDeadline, EmailJob, Event, EventPhase
+from .models import (
+    CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, Registration,
+)
 
 
 class EmailRecipient(NamedTuple):
@@ -28,6 +31,28 @@ def due_deadlines(events, instant):
     return sorted(due)
 
 
+def freeze_registrations(deadline, event):
+    # The caller holds the event lock shared by all registration writes.
+    eligible = Registration.objects.eligible_for_draw(event).annotate(
+        member_count=Count("guestregistration__members")
+    ).values_list(
+        "pk", "hostregistration__capacity", "guestregistration__pk",
+        "guestregistration__travel", "guestregistration__seats", "member_count",
+    )
+    FrozenRegistration.objects.bulk_create([
+        FrozenRegistration(
+            deadline=deadline,
+            registration_id=registration_id,
+            host_capacity=capacity,
+            group_size=1 + members if guest_id is not None else None,
+            travel=travel,
+            seats=seats,
+        )
+        for registration_id, capacity, guest_id, travel, seats, members in eligible
+        if capacity is not None or guest_id is not None
+    ])
+
+
 @transaction.atomic
 def complete_deadline(deadline, *, recipients=()):
     # The event exists before the first completion and provides a shared lock.
@@ -40,13 +65,16 @@ def complete_deadline(deadline, *, recipients=()):
         return False
 
     # The phase identifies the deadline even if its scheduled time changes.
-    _, created = CompletedDeadline.objects.get_or_create(
+    completed, created = CompletedDeadline.objects.get_or_create(
         event_id=deadline.event_id,
         phase=deadline.phase,
         defaults={"scheduled_at": deadline.scheduled_at},
     )
     if not created:
         return False
+
+    if deadline.phase == EventPhase.TASK_ALLOCATION:
+        freeze_registrations(completed, event)
 
     for recipient in recipients:
         EmailJob.objects.create(
