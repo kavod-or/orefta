@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
@@ -11,6 +12,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from .models import (
     Event, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration, Travel,
 )
+from .personal_links import queue_personal_link
 
 
 class NameForm(forms.Form):
@@ -160,9 +162,10 @@ def landing(request, event_id):
 @transaction.atomic
 def save_host(event, contact, venue):
     registration = Registration.objects.create(event=event)
-    HostRegistration.objects.create(
+    host = HostRegistration.objects.create(
         registration=registration, **contact.cleaned_data, **venue.cleaned_data
     )
+    queue_personal_link(registration, host.email, settings.PUBLIC_ORIGIN)
 
 
 @never_cache
@@ -225,6 +228,7 @@ def guest(request, event_id):
             GroupMember.objects.bulk_create([
                 GroupMember(guest=group, **member.cleaned_data) for member in contact.members
             ])
+            queue_personal_link(registration, group.email, settings.PUBLIC_ORIGIN)
         return render(request, "registration/saved.html", {"event": event})
 
     return render(request, "registration/form.html", {

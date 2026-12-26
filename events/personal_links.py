@@ -55,7 +55,7 @@ def queue_personal_link(registration, recipient, origin):
         event=registration.event,
         recipient=recipient,
         trigger=EmailJob.PERSONAL_LINK,
-        registration_id=registration.pk,
+        registration=registration,
         encrypted_link=Fernet(settings.LINK_DELIVERY_KEY).encrypt(link.encode()),
     )
 

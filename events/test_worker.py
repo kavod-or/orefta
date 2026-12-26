@@ -15,7 +15,7 @@ from django.db import DatabaseError, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 
 from .email_delivery import registration_closed_message
-from .models import CompletedDeadline, EmailJob, Event, EventPhase
+from .models import CompletedDeadline, EmailJob, Event, EventPhase, Registration
 from .worker import EmailRecipient, complete_deadline, due_deadlines
 
 
@@ -133,7 +133,8 @@ class EmailJobTests(TestCase):
     def setUp(self):
         self.event = create_event()
         self.deadline, = due_deadlines([self.event], self.event.registration_deadline)
-        self.recipient = EmailRecipient("host@example.org", registration_id=42)
+        self.registration = Registration.objects.create(event=self.event)
+        self.recipient = EmailRecipient("host@example.org", registration_id=self.registration.pk)
 
     def test_completion_queues_one_job_without_rendering_the_message(self):
         self.assertTrue(complete_deadline(self.deadline, recipients=[self.recipient]))
@@ -143,7 +144,7 @@ class EmailJobTests(TestCase):
         self.assertEqual(job.event, self.event)
         self.assertEqual(job.recipient, self.recipient.email)
         self.assertEqual(job.trigger, EventPhase.TASK_ALLOCATION)
-        self.assertEqual(job.registration_id, 42)
+        self.assertEqual(job.registration, self.registration)
         self.assertFalse(hasattr(job, "body"))
 
     def test_worker_delivers_current_details_once_to_the_local_mailbox(self):

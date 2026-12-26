@@ -1,13 +1,17 @@
 from datetime import UTC, datetime
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.core import mail
+from django.db import DatabaseError
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from .email_delivery import deliver_pending_emails
 from .models import (
-    CompletedDeadline, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration,
-    Travel,
+    CompletedDeadline, EmailJob, EventPhase, GroupMember, GuestRegistration, HostRegistration,
+    PersonalLink, Registration, Travel,
 )
+from .personal_links import registration_for_token
 from .test_worker import create_event
 
 
@@ -17,6 +21,17 @@ class SignupTests(TestCase):
         self.clock.return_value = datetime(2027, 11, 1, tzinfo=UTC)
         self.event = create_event()
         self.landing = reverse("event_landing", args=[self.event.public_id])
+
+    def assert_personal_link_queued(self, contact):
+        job = EmailJob.objects.get()
+        self.assertEqual(job.registration, contact.registration)
+        self.assertEqual(job.event, self.event)
+        self.assertEqual(job.recipient, contact.email)
+        self.assertEqual(job.trigger, EmailJob.PERSONAL_LINK)
+        self.assertEqual(job.status, EmailJob.Status.PENDING)
+        self.assertTrue(job.encrypted_link)
+        self.assertEqual(PersonalLink.objects.get().registration, contact.registration)
+        self.assertFalse(mail.outbox)
 
     def test_english_urls_use_random_public_ids_only(self):
         other = create_event()
@@ -119,6 +134,7 @@ class SignupTests(TestCase):
         self.assertEqual(host.registration.event, self.event)
         self.assertEqual(host.address, address)
         self.assertEqual(host.capacity, 1)
+        self.assert_personal_link_queued(host)
         for key, value in contact.items():
             self.assertEqual(getattr(host, key), value)
 
@@ -152,6 +168,7 @@ class SignupTests(TestCase):
         guest = GuestRegistration.objects.get()
         self.assertEqual(guest.registration.event, self.event)
         self.assertEqual(guest.guest_count, 1)
+        self.assert_personal_link_queued(guest)
         self.assertEqual(Registration.objects.count(), 1)
         self.assertFalse(HostRegistration.objects.exists())
         for field, value in data.items():
@@ -203,6 +220,7 @@ class SignupTests(TestCase):
         self.assertNotContains(response, "Person 3")
         self.assertFalse(Registration.objects.exists())
 
+    @override_settings(PUBLIC_ORIGIN="https://orefta.example.org")
     def test_three_guests_share_one_registration_and_one_contact(self):
         url = reverse("guest_signup", args=[self.event.public_id])
         response = self.client.post(url, self.group_data())
@@ -211,6 +229,7 @@ class SignupTests(TestCase):
         self.assertEqual(guest.registration.event, self.event)
         self.assertEqual(Registration.objects.count(), 1)
         self.assertEqual(guest.guest_count, 3)
+        self.assert_personal_link_queued(guest)
         self.assertEqual(guest.first_name, "Lea")
         self.assertEqual(guest.email, "lea@example.org")
         self.assertEqual(guest.mobile, "0157 00000000")
@@ -218,6 +237,12 @@ class SignupTests(TestCase):
             guest.members.values_list("first_name", "last_name"),
             [("Amir", "Kaya"), ("Mia", "Weber")],
         )
+        self.assertEqual(deliver_pending_emails(self.clock.return_value), 1)
+        message, = mail.outbox
+        self.assertEqual(message.to, [guest.email])
+        link = message.body.splitlines()[-1]
+        self.assertTrue(link.startswith("https://orefta.example.org/access/#"))
+        self.assertEqual(registration_for_token(link.partition("#")[2]), guest.registration)
 
     def test_incomplete_member_names_preserve_the_group_without_saving(self):
         url = reverse("guest_signup", args=[self.event.public_id])
@@ -255,6 +280,27 @@ class SignupTests(TestCase):
                 self.client.post(url, self.group_data())
         self.assertFalse(Registration.objects.exists())
         self.assertFalse(GuestRegistration.objects.exists())
+        self.assertFalse(EmailJob.objects.exists())
+        self.assertFalse(PersonalLink.objects.exists())
+
+    def test_failed_email_job_rolls_back_host_and_group_signups(self):
+        host = {
+            "first_name": "Lea", "last_name": "Weber", "email": "lea@example.org",
+            "mobile": "0157 00000000", "address": "Beispielstraße 1", "capacity": "2",
+            "finish": "",
+        }
+        for route, data in (("host_signup", host), ("guest_signup", self.group_data())):
+            with self.subTest(route=route):
+                url = reverse(route, args=[self.event.public_id])
+                with patch.object(EmailJob.objects, "create", side_effect=DatabaseError):
+                    with self.assertRaises(DatabaseError):
+                        self.client.post(url, data)
+                self.assertFalse(Registration.objects.exists())
+                self.assertFalse(HostRegistration.objects.exists())
+                self.assertFalse(GuestRegistration.objects.exists())
+                self.assertFalse(GroupMember.objects.exists())
+                self.assertFalse(PersonalLink.objects.exists())
+                self.assertFalse(EmailJob.objects.exists())
 
     def test_guest_must_choose_how_to_travel(self):
         url = reverse("guest_signup", args=[self.event.public_id])

@@ -114,3 +114,13 @@ class PersonalLinkTests(TestCase):
             with self.assertRaises(ValueError):
                 queue_personal_link(registration, "guest@example.org", self.origin)
         self.assertFalse(PersonalLink.objects.exists())
+
+    def test_deleting_a_registration_removes_only_its_jobs(self):
+        registration = Registration.objects.create(event=self.event)
+        queue_personal_link(registration, "guest@example.org", self.origin)
+        unrelated = EmailJob.objects.create(
+            event=self.event, recipient="host@example.org", trigger="task_allocation"
+        )
+        registration.delete()
+        self.assertEqual(EmailJob.objects.get(), unrelated)
+        self.assertFalse(PersonalLink.objects.exists())
