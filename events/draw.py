@@ -24,6 +24,9 @@ def draw(
     requested_seats: dict[int, int],
 ) -> DrawResult:
     """Map group IDs to hosts and requesting group IDs to drivers."""
+    if not group_sizes or not host_capacities:
+        return DrawResult(venues={}, rides={})
+
     model = cp_model.CpModel()
     assigned = {
         (group_id, host_id): model.new_bool_var(f"group_{group_id}_host_{host_id}")
@@ -36,7 +39,12 @@ def draw(
 
     # Registration accepts capacities larger than the solver's integer range.
     total_guests = sum(group_sizes.values())
+    occupied_hosts = []
     for host_id, capacity in host_capacities.items():
+        occupied = model.new_bool_var(f"occupied_{host_id}")
+        assignments = [assigned[group_id, host_id] for group_id in group_sizes]
+        model.add_max_equality(occupied, assignments)
+        occupied_hosts.append(occupied)
         guests = sum(
             size * assigned[group_id, host_id] for group_id, size in group_sizes.items()
         )
@@ -69,18 +77,21 @@ def draw(
     guest_count = sum(
         group_sizes[group_id] * choice for (group_id, _), choice in assigned.items()
     )
-    model.maximize(guest_count)
-    if solver.solve(model) != cp_model.OPTIMAL:
-        raise RuntimeError("Could not determine the maximum number of guests.")
+    passenger_count = sum(
+        requested_seats[passenger] * ride for (passenger, _), ride in rides.items()
+    )
+    host_count = sum(occupied_hosts)
 
+    # Each lower priority must keep the proven maxima of all higher priorities.
+    objectives = [guest_count]
     if rides:
-        model.add(guest_count == solver.value(guest_count))
-        passenger_count = sum(
-            requested_seats[passenger] * ride for (passenger, _), ride in rides.items()
-        )
-        model.maximize(passenger_count)
+        objectives.append(passenger_count)
+    objectives.append(host_count)
+    for objective in objectives:
+        model.maximize(objective)
         if solver.solve(model) != cp_model.OPTIMAL:
-            raise RuntimeError("Could not determine the maximum number of passengers.")
+            raise RuntimeError("Could not determine an optimal allocation.")
+        model.add(objective == solver.value(objective))
 
     return DrawResult(
         venues={

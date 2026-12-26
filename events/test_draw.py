@@ -93,3 +93,42 @@ class RideAssignmentTests(TestCase):
             offered_seats={1: 1, 2: 2}, requested_seats={3: 1, 4: 1, 5: 1, 6: 1},
         )
         self.assertCountEqual(result.rides.values(), [1, 2, 2])
+
+
+class DrawPriorityTests(TestCase):
+    def test_guest_count_takes_priority_over_a_ride(self):
+        result = draw(
+            {1: 3, 2: 1, 3: 1}, {10: 3},
+            offered_seats={2: 1}, requested_seats={3: 1},
+        )
+        self.assertEqual(result.venues, {1: 10})
+        self.assertEqual(result.rides, {})
+
+    def test_more_passengers_take_priority_over_more_requests(self):
+        result = draw(
+            {1: 1, 2: 4, 3: 1, 4: 1}, {10: 7},
+            offered_seats={1: 4}, requested_seats={2: 4, 3: 1, 4: 1},
+        )
+        self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10, 4: 10})
+        self.assertEqual(result.rides, {2: 1})
+
+    def test_ride_takes_priority_over_using_both_hosts(self):
+        result = draw(
+            {1: 1, 2: 1}, {10: 2, 20: 2},
+            offered_seats={1: 1}, requested_seats={2: 1},
+        )
+        self.assertEqual(result.rides, {2: 1})
+        self.assertEqual(result.venues[1], result.venues[2])
+
+    def test_use_more_hosts_when_guest_and_passenger_counts_are_equal(self):
+        result = draw(
+            {1: 1, 2: 1, 3: 1}, {10: 3, 20: 3},
+            offered_seats={1: 1}, requested_seats={2: 1},
+        )
+        self.assertEqual(result.rides, {2: 1})
+        self.assertEqual(result.venues[1], result.venues[2])
+        self.assertNotEqual(result.venues[1], result.venues[3])
+
+    def test_independent_guests_use_both_hosts(self):
+        assignments = assign_venues({1: 1, 2: 1}, {10: 2, 20: 2})
+        self.assertCountEqual(assignments.values(), [10, 20])
