@@ -1,9 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from threading import Barrier
 from unittest.mock import patch
 
 from django.core import mail
-from django.db import DatabaseError
-from django.test import TestCase, override_settings
+from django.db import DatabaseError, connections
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from .email_delivery import deliver_pending_emails
@@ -130,6 +132,10 @@ class SignupTests(TestCase):
 
         saved = self.client.post(url, {**data, "capacity": "1", "finish": ""})
         self.assertContains(saved, "Deine Anmeldung wurde gespeichert.")
+        self.assertContains(saved, "Öffne den persönlichen Link in deiner E-Mail")
+        self.assertContains(saved, "1. Dezember 2027, 18:00 Uhr")
+        repeated = self.client.post(url, {**data, "capacity": "1", "finish": ""})
+        self.assertEqual(repeated.content, saved.content)
         host = HostRegistration.objects.get()
         self.assertEqual(host.registration.event, self.event)
         self.assertEqual(host.address, address)
@@ -320,7 +326,8 @@ class SignupTests(TestCase):
         ):
             with self.subTest(choice=choice):
                 response = self.client.post(url, {
-                    **self.group_data(), "travel": choice, "offered_seats": "4",
+                    **self.group_data(), "email": f"{choice}@example.org",
+                    "travel": choice, "offered_seats": "4",
                     "requested_seats": "3",
                 })
                 self.assertContains(response, "Deine Anmeldung wurde gespeichert.")
@@ -354,3 +361,62 @@ class SignupTests(TestCase):
         self.assertFalse(Registration.objects.exists())
         self.client.post(url, {**data, "requested_seats": "1"})
         self.assertEqual(GuestRegistration.objects.get().seats, 1)
+
+    def test_repeat_signup_keeps_the_first_group_across_roles_and_browsers(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        first = self.client.post(url, self.group_data())
+        self.assertContains(first, "Öffne den persönlichen Link in deiner E-Mail")
+        self.assertContains(first, "1. Dezember 2027, 18:00 Uhr")
+        self.assertNotContains(first, "lea@example.org")
+        repeat = Client().post(url, {**self.group_data(), "first_name": "Mia"})
+        self.assertEqual(repeat.content, first.content)
+        host = Client().post(reverse("host_signup", args=[self.event.public_id]), {
+            "first_name": "Mia", "last_name": "Weber", "mobile": "0157 00000000",
+            "email": " LEA@EXAMPLE.ORG ", "address": "Beispielstraße 1",
+            "capacity": "2", "finish": "",
+        })
+        self.assertEqual(host.content, first.content)
+        guest = GuestRegistration.objects.get()
+        self.assertEqual(guest.first_name, "Lea")
+        self.assertEqual(guest.guest_count, 3)
+        self.assertFalse(HostRegistration.objects.exists())
+        self.assertEqual(Registration.objects.count(), 1)
+        self.assert_personal_link_queued(guest)
+
+    def test_same_address_can_register_for_another_celebration(self):
+        other = create_event()
+        other.time_zone = "America/New_York"
+        other.save()
+        for event in (self.event, other):
+            url = reverse("guest_signup", args=[event.public_id])
+            response = self.client.post(url, self.group_data())
+        self.assertContains(response, "1. Dezember 2027, 12:00 Uhr")
+        self.assertEqual(Registration.objects.count(), 2)
+        self.assertEqual(EmailJob.objects.count(), 2)
+
+
+class ConcurrentSignupTests(TransactionTestCase):
+    def test_double_tap_creates_one_registration_and_one_job(self):
+        event = create_event()
+        url = reverse("guest_signup", args=[event.public_id])
+        data = {
+            "first_name": "Lea", "last_name": "Weber", "email": "lea@example.org",
+            "mobile": "0157 00000000", "travel": Travel.INDEPENDENT,
+        }
+        ready = Barrier(2)
+
+        def submit():
+            try:
+                ready.wait(timeout=10)
+                return Client().post(url, data)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(submit) for _ in range(2)]
+            for request in requests:
+                self.assertContains(request.result(timeout=15), "Deine Anmeldung wurde gespeichert.")
+        self.assertEqual(Registration.objects.count(), 1)
+        self.assertEqual(GuestRegistration.objects.count(), 1)
+        self.assertEqual(PersonalLink.objects.count(), 1)
+        self.assertEqual(EmailJob.objects.count(), 1)

@@ -160,12 +160,36 @@ def landing(request, event_id):
 
 
 @transaction.atomic
-def save_host(event, contact, venue):
-    registration = Registration.objects.create(event=event)
-    host = HostRegistration.objects.create(
-        registration=registration, **contact.cleaned_data, **venue.cleaned_data
+def save_registration(event, contact, venue=None):
+    details = contact.cleaned_data.copy()
+    email = details.pop("email")
+    registration, created = Registration.objects.get_or_create(
+        event=event, email__iexact=email, defaults={"email": email}
     )
-    queue_personal_link(registration, host.email, settings.PUBLIC_ORIGIN)
+    if not created:
+        return
+
+    if venue is not None:
+        HostRegistration.objects.create(
+            registration=registration, **details, **venue.cleaned_data
+        )
+    else:
+        group = GuestRegistration.objects.create(
+            registration=registration, **details,
+            travel=contact.travel.cleaned_data["travel"],
+            seats=contact.travel.cleaned_data.get(contact.travel.seat_field),
+        )
+        GroupMember.objects.bulk_create([
+            GroupMember(guest=group, **member.cleaned_data) for member in contact.members
+        ])
+    queue_personal_link(registration, email, settings.PUBLIC_ORIGIN)
+
+
+def confirmation(request, event):
+    return render(request, "registration/saved.html", {
+        "event": event,
+        "deadline": local_date(event, event.registration_cutoff()),
+    })
 
 
 @never_cache
@@ -192,8 +216,8 @@ def host(request, event_id):
     if "finish" not in request.POST:
         venue.initial = {key: request.POST.get(key) for key in venue.fields}
     if venue.is_valid():
-        save_host(event, contact, venue)
-        return render(request, "registration/saved.html", {"event": event})
+        save_registration(event, contact, venue)
+        return confirmation(request, event)
 
     return render(request, "registration/form.html", {
         "event": event,
@@ -218,18 +242,8 @@ def guest(request, event_id):
         contact.is_valid() and contact.travel.is_valid()
         and all(member.is_valid() for member in contact.members)
     ):
-        with transaction.atomic():
-            registration = Registration.objects.create(event=event)
-            group = GuestRegistration.objects.create(
-                registration=registration, **contact.cleaned_data,
-                travel=contact.travel.cleaned_data["travel"],
-                seats=contact.travel.cleaned_data.get(contact.travel.seat_field),
-            )
-            GroupMember.objects.bulk_create([
-                GroupMember(guest=group, **member.cleaned_data) for member in contact.members
-            ])
-            queue_personal_link(registration, group.email, settings.PUBLIC_ORIGIN)
-        return render(request, "registration/saved.html", {"event": event})
+        save_registration(event, contact)
+        return confirmation(request, event)
 
     return render(request, "registration/form.html", {
         "event": event,

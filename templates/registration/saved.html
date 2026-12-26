@@ -4,4 +4,5 @@
 {% block content %}
   <h1>{% translate "Your registration has been saved." %}</h1>
   <p>{{ event.title }}</p>
+  <p>{% blocktranslate %}Open the personal link in your email before {{ deadline }} to enter the draw.{% endblocktranslate %}</p>
 {% endblock %}

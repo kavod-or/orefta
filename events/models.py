@@ -7,7 +7,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models.functions import Floor
+from django.db.models.functions import Floor, Upper
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -130,9 +130,17 @@ class RegistrationQuerySet(models.QuerySet):
 
 class Registration(models.Model):
     event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    email = models.EmailField(null=True)
     email_confirmed_at = models.DateTimeField(null=True, editable=False)
 
     objects = RegistrationQuerySet.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                Upper("email"), "event", name="unique_registration_email_per_event"
+            )
+        ]
 
     def confirm_email(self):
         if self.email_confirmed_at is not None:
@@ -159,8 +167,11 @@ class ContactDetails(models.Model):
     registration = models.OneToOneField(Registration, on_delete=models.CASCADE)
     first_name = models.TextField()
     last_name = models.TextField()
-    email = models.EmailField()
     mobile = models.TextField()
+
+    @property
+    def email(self):
+        return self.registration.email
 
     class Meta:
         abstract = True

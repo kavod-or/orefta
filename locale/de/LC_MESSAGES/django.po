@@ -310,3 +310,6 @@ msgstr "Anmeldung speichern"
 
 msgid "Your registration has been saved."
 msgstr "Deine Anmeldung wurde gespeichert."
+
+msgid "Open the personal link in your email before %(deadline)s to enter the draw."
+msgstr "Öffne den persönlichen Link in deiner E-Mail vor dem %(deadline)s Uhr, damit du an der Auslosung teilnimmst."
