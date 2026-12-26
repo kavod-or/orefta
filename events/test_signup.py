@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from unittest.mock import patch
 
@@ -10,7 +10,7 @@ from django.urls import reverse
 
 from .email_delivery import deliver_pending_emails
 from .models import (
-    CompletedDeadline, EmailJob, EventPhase, GroupMember, GuestRegistration, HostRegistration,
+    CompletedDeadline, EmailJob, Event, EventPhase, GroupMember, GuestRegistration, HostRegistration,
     PersonalLink, Registration, Travel,
 )
 from .personal_links import registration_for_token
@@ -83,6 +83,48 @@ class SignupTests(TestCase):
             response = self.client.get(reverse(route, args=[self.event.public_id]))
             self.assertContains(response, "Die Anmeldung für diese Feier ist geschlossen.")
             self.assertNotContains(response, "<form")
+
+    def assert_signup_rejected(self, response):
+        self.assertContains(response, "Die Anmeldung für diese Feier ist geschlossen.")
+        self.assertNotContains(response, "<form")
+        self.assertFalse(Registration.objects.exists())
+        self.assertFalse(PersonalLink.objects.exists())
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_open_forms_cannot_be_submitted_at_or_after_the_deadline(self):
+        host_url = reverse("host_signup", args=[self.event.public_id])
+        guest_url = reverse("guest_signup", args=[self.event.public_id])
+        group = self.group_data()
+        individual = {key: value for key, value in group.items() if not key.startswith("member-")}
+        contact = {key: value for key, value in individual.items() if key != "travel"}
+        host = {**contact, "finish": "", "address": "Beispielstraße 1", "capacity": "2"}
+        deadline = self.event.registration_deadline
+        self.clock.return_value = deadline - timedelta(seconds=1)
+        self.assertContains(self.client.post(host_url, contact), "Schritt 2 von 2")
+        self.assertContains(self.client.get(guest_url), "Anmeldung speichern")
+        for instant in (deadline, deadline + timedelta(seconds=1)):
+            self.clock.return_value = instant
+            for url, data in ((host_url, host), (guest_url, individual), (guest_url, group)):
+                with self.subTest(instant=instant, url=url, size=len(data)):
+                    self.assert_signup_rejected(self.client.post(url, data))
+
+    def test_cutoff_rechecked_after_form_validation(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        deadline = self.event.registration_deadline
+        self.clock.side_effect = [deadline - timedelta(seconds=1), deadline]
+        self.assert_signup_rejected(self.client.post(url, self.group_data()))
+
+    def test_rescheduled_deadline_is_read_again_before_saving(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        now = self.clock.return_value
+
+        def move_deadline():
+            Event.objects.filter(pk=self.event.pk).update(registration_deadline=now)
+            return now
+
+        # The request has already loaded the event when the schedule changes.
+        self.clock.side_effect = move_deadline
+        self.assert_signup_rejected(self.client.post(url, self.group_data()))
 
     def test_completed_deadline_keeps_event_closed_after_rescheduling(self):
         CompletedDeadline.objects.create(

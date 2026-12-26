@@ -161,13 +161,19 @@ def landing(request, event_id):
 
 @transaction.atomic
 def save_registration(event, contact, venue=None):
+    # The worker locks the same event when it closes registration.
+    event = get_object_or_404(Event.objects.select_for_update(), pk=event.pk)
+    cutoff = event.registration_cutoff()
+    if timezone.now() >= cutoff:
+        return None
+
     details = contact.cleaned_data.copy()
     email = details.pop("email")
     registration, created = Registration.objects.get_or_create(
         event=event, email__iexact=email, defaults={"email": email}
     )
     if not created:
-        return
+        return event
 
     if venue is not None:
         HostRegistration.objects.create(
@@ -183,12 +189,15 @@ def save_registration(event, contact, venue=None):
             GroupMember(guest=group, **member.cleaned_data) for member in contact.members
         ])
     queue_personal_link(registration, email, settings.PUBLIC_ORIGIN)
+    return event
 
 
 def confirmation(request, event):
+    if event is None:
+        return render(request, "home.html", {"closed": True})
     return render(request, "registration/saved.html", {
         "event": event,
-        "deadline": local_date(event, event.registration_cutoff()),
+        "deadline": local_date(event, event.registration_deadline),
     })
 
 
@@ -216,8 +225,7 @@ def host(request, event_id):
     if "finish" not in request.POST:
         venue.initial = {key: request.POST.get(key) for key in venue.fields}
     if venue.is_valid():
-        save_registration(event, contact, venue)
-        return confirmation(request, event)
+        return confirmation(request, save_registration(event, contact, venue))
 
     return render(request, "registration/form.html", {
         "event": event,
@@ -242,8 +250,7 @@ def guest(request, event_id):
         contact.is_valid() and contact.travel.is_valid()
         and all(member.is_valid() for member in contact.members)
     ):
-        save_registration(event, contact)
-        return confirmation(request, event)
+        return confirmation(request, save_registration(event, contact))
 
     return render(request, "registration/form.html", {
         "event": event,
