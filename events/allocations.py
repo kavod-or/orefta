@@ -1,7 +1,10 @@
 from django.db import transaction
 
 from .draw import DrawStatus, draw
-from .models import Allocation, CompletedDeadline, EventPhase, GroupAssignment, Travel
+from .identifiers import assign_identifiers
+from .models import (
+    Allocation, AssignedPerson, CompletedDeadline, EventPhase, GroupAssignment, GroupMember, Travel,
+)
 
 
 @transaction.atomic
@@ -38,4 +41,5 @@ def apply_draw(deadline):
         )
         for group_id in group_sizes
     ])
+    assign_identifiers(allocation.assignments, GroupMember, AssignedPerson)
     return allocation

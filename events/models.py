@@ -316,8 +316,26 @@ class GroupAssignment(models.Model):
     driver = models.ForeignKey(
         FrozenRegistration, on_delete=models.SET_NULL, null=True, related_name="passengers",
     )
+    identifier = models.CharField(max_length=20, null=True)
 
     objects = GroupAssignmentQuerySet.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["host", "identifier"], name="unique_host_identifier"),
+        ]
+
+
+class AssignedPerson(models.Model):
+    assignment = models.ForeignKey(GroupAssignment, on_delete=models.CASCADE, related_name="people")
+    # The contact is part of GuestRegistration itself and has no GroupMember row.
+    member = models.OneToOneField(GroupMember, on_delete=models.CASCADE, null=True)
+    number = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["assignment", "number"], name="unique_person_number"),
+        ]
 
 
 class EmailJob(models.Model):
