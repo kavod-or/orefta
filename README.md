@@ -51,7 +51,7 @@ docker compose exec web python manage.py run_worker
 docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:00
 ```
 
-The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker records transitions and processes queued emails, including host cancellation alerts. The draw and automatic recipient selection are separate implementation steps.
+The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. At registration close the worker freezes the eligible registrations and runs the draw. On restart it resumes draws with a saved registration list and no allocation. It also processes queued emails, including host cancellation alerts.
 
 ## Local admin access
 

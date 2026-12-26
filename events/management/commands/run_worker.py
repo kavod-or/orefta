@@ -5,16 +5,17 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.utils import timezone
 
+from events.allocations import apply_draw
 from events.email_delivery import deliver_pending_emails
 from events.models import Event
-from events.worker import complete_deadline, due_deadlines
+from events.worker import complete_deadline, due_deadlines, due_draws
 
 
 CHECK_INTERVAL_SECONDS = 30
 
 
 class Command(BaseCommand):
-    help = "Record due transitions and deliver queued emails once or every 30 seconds."
+    help = "Record due transitions, run draws and deliver queued emails once or every 30 seconds."
 
     def add_arguments(self, parser):
         mode = parser.add_mutually_exclusive_group()
@@ -70,5 +71,9 @@ class Command(BaseCommand):
                 f"event {deadline.event_id}, {deadline.phase}"
             )
         self.stdout.write(f"Deadlines due: {completed}")
+        for deadline in due_draws(instant):
+            apply_draw(deadline)
+            self.stdout.write(f"Draw complete: event {deadline.event_id}")
+
         sent = deliver_pending_emails(instant)
         self.stdout.write(f"Emails sent: {sent}")

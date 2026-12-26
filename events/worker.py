@@ -31,6 +31,16 @@ def due_deadlines(events, instant):
     return sorted(due)
 
 
+def due_draws(instant):
+    # A worker may have stopped after freezing the list but before saving the allocation.
+    return CompletedDeadline.objects.filter(
+        phase=EventPhase.TASK_ALLOCATION,
+        scheduled_at__lte=instant,
+        registrations_frozen=True,
+        allocation__isnull=True,
+    ).order_by("scheduled_at", "event_id")
+
+
 def freeze_registrations(deadline, event):
     # The caller holds the event lock shared by all registration writes.
     eligible = Registration.objects.eligible_for_draw(event).annotate(
@@ -68,7 +78,10 @@ def complete_deadline(deadline, *, recipients=()):
     completed, created = CompletedDeadline.objects.get_or_create(
         event_id=deadline.event_id,
         phase=deadline.phase,
-        defaults={"scheduled_at": deadline.scheduled_at},
+        defaults={
+            "scheduled_at": deadline.scheduled_at,
+            "registrations_frozen": deadline.phase == EventPhase.TASK_ALLOCATION,
+        },
     )
     if not created:
         return False

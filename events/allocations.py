@@ -11,7 +11,7 @@ from .models import (
 def apply_draw(deadline):
     """Save one complete allocation for the frozen registrations at signup close."""
     deadline = CompletedDeadline.objects.select_for_update().get(
-        pk=deadline.pk, phase=EventPhase.TASK_ALLOCATION,
+        pk=deadline.pk, phase=EventPhase.TASK_ALLOCATION, registrations_frozen=True,
     )
     existing = Allocation.objects.filter(deadline=deadline).first()
     if existing is not None:

@@ -265,6 +265,7 @@ class CompletedDeadline(models.Model):
     phase = models.CharField(max_length=32)
     scheduled_at = models.DateTimeField()
     completed_at = models.DateTimeField(auto_now_add=True)
+    registrations_frozen = models.BooleanField(default=False)
 
     class Meta:
         constraints = [

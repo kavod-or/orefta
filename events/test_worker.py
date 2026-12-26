@@ -14,12 +14,13 @@ from django.core.management.base import CommandError
 from django.db import DatabaseError, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 
+from .draw import draw
 from .email_delivery import registration_closed_message
 from .models import (
-    CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, GroupMember,
+    Allocation, CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, GroupMember,
     GuestRegistration, HostRegistration, Registration, Travel,
 )
-from .worker import EmailRecipient, complete_deadline, due_deadlines
+from .worker import EmailRecipient, complete_deadline, due_deadlines, due_draws
 
 
 def create_event():
@@ -51,9 +52,33 @@ class WorkerCommandTests(TestCase):
     def test_cycle_uses_the_supplied_time_for_each_event(self):
         event = create_event()
         before = self.run_cycle("--at", "2027-12-01T16:59:59Z")
+        self.assertFalse(Allocation.objects.exists())
         at_deadline = self.run_cycle("--at", "2027-12-01T18:00:00+01:00")
         self.assertIn(f"Event {event.pk}: registration", before)
         self.assertIn(f"Event {event.pk}: task_allocation", at_deadline)
+        self.assertIn(f"Draw complete: event {event.pk}", at_deadline)
+        self.assertEqual(Allocation.objects.get().deadline.event, event)
+
+    def test_restart_after_freeze_resumes_draw_at_original_cutoff(self):
+        event = create_event()
+        deadline, = due_deadlines([event], event.registration_deadline)
+        self.assertTrue(complete_deadline(deadline))
+        event.registration_deadline += timedelta(days=1)
+        event.save(update_fields=["registration_deadline"])
+
+        self.run_cycle("--at", "2027-12-01T16:59:59Z")
+        self.assertFalse(Allocation.objects.exists())
+        output = self.run_cycle("--at", "2027-12-01T17:00:00Z")
+        self.assertIn("Deadlines due: 0", output)
+        self.assertEqual(Allocation.objects.get().deadline.scheduled_at, deadline.scheduled_at)
+
+    def test_legacy_completion_without_frozen_list_is_not_an_empty_draw(self):
+        event = create_event()
+        CompletedDeadline.objects.create(
+            event=event, phase=EventPhase.TASK_ALLOCATION, scheduled_at=event.registration_deadline,
+        )
+        self.run_cycle("--at", event.registration_deadline.isoformat())
+        self.assertFalse(Allocation.objects.exists())
 
     def test_deadlines_are_ordered_across_events_and_include_the_cutoff(self):
         later = Event.objects.create(
@@ -82,10 +107,12 @@ class WorkerCommandTests(TestCase):
             ],
         )
         self.assertIn("Deadlines due: 3", output)
+        self.assertEqual(Allocation.objects.count(), 2)
 
         after_both = self.run_cycle("--at", "2027-12-26T00:00:00Z")
         self.assertIn("Deadlines due: 5", after_both)
         self.assertEqual(CompletedDeadline.objects.count(), 8)
+        self.assertEqual(Allocation.objects.count(), 2)
         self.assertIn(f"Due 2027-12-25T17:00:00+00:00: event {later.pk}, celebration", after_both)
 
     def test_completed_deadline_stays_complete_after_rescheduling(self):
@@ -275,6 +302,35 @@ class EmailJobTests(TestCase):
 
 
 class WorkerLoopTests(TransactionTestCase):
+    def test_restart_preserves_allocation_and_identifiers_without_rerunning_solver(self):
+        event = create_event()
+        before = event.registration_deadline - timedelta(seconds=1)
+        host = HostRegistration.objects.create(
+            registration=Registration.objects.create(event=event, email_confirmed_at=before),
+            capacity=2,
+        )
+        guest = GuestRegistration.objects.create(
+            registration=Registration.objects.create(event=event, email_confirmed_at=before),
+        )
+        member = GroupMember.objects.create(guest=guest, first_name="Ada", last_name="Meyer")
+        instant = event.registration_deadline.isoformat()
+        call_command("run_worker", "--at", instant, stdout=StringIO())
+        allocation = Allocation.objects.get()
+        assigned = allocation.assignments.get()
+        self.assertEqual(assigned.host.registration, host.registration)
+        self.assertEqual(assigned.identifier, "A")
+        self.assertEqual(assigned.people.get(member=member).number, 2)
+
+        connections.close_all()
+        with patch("events.allocations.draw") as solver:
+            call_command("run_worker", "--at", instant, stdout=StringIO())
+            solver.assert_not_called()
+        self.assertEqual(Allocation.objects.get(), allocation)
+        reloaded = allocation.assignments.get()
+        self.assertEqual(reloaded, assigned)
+        self.assertEqual(reloaded.identifier, "A")
+        self.assertEqual(reloaded.people.get(member=member).number, 2)
+
     def test_loop_runs_immediately_and_refreshes_the_clock_every_30_seconds(self):
         create_event()
         start = datetime(2027, 12, 1, 16, 59, 30, tzinfo=UTC)
@@ -294,6 +350,7 @@ class WorkerLoopTests(TransactionTestCase):
         self.assertIn("Deadlines due: 0", output.getvalue())
         self.assertIn("Deadlines due: 1", output.getvalue())
         self.assertEqual(CompletedDeadline.objects.count(), 1)
+        self.assertEqual(Allocation.objects.count(), 1)
 
 
 class FrozenRegistrationTests(TestCase):
@@ -391,6 +448,34 @@ class ConcurrentConfirmationTests(TransactionTestCase):
 
 
 class ConcurrentWorkerTests(TransactionTestCase):
+    def test_two_workers_selecting_the_same_draw_run_the_solver_once(self):
+        event = create_event()
+        selected = Barrier(2)
+
+        def select_draws(instant):
+            pending = list(due_draws(instant))
+            selected.wait(timeout=10)
+            return pending
+
+        def run_worker():
+            try:
+                call_command("run_worker", "--at", event.registration_deadline.isoformat(),
+                             stdout=StringIO())
+            finally:
+                connections.close_all()
+
+        with (
+            patch("events.management.commands.run_worker.due_draws", side_effect=select_draws),
+            patch("events.allocations.draw", wraps=draw) as solver,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            workers = [pool.submit(run_worker) for _ in range(2)]
+            for worker in workers:
+                worker.result(timeout=15)
+
+        solver.assert_called_once()
+        self.assertEqual(Allocation.objects.get().deadline.event, event)
+
     def test_two_workers_complete_the_same_deadline_only_once(self):
         event = create_event()
         selected = Barrier(2)
