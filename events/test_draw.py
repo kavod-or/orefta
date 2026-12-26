@@ -1,12 +1,19 @@
 from random import Random
 from unittest import TestCase
+from unittest.mock import patch
 
-from .draw import assign_venues, draw
+from ortools.sat.python import cp_model
+
+from .draw import DrawStatus, assign_venues, draw
 
 
 class VenueAssignmentTests(TestCase):
     def test_group_cannot_split_across_two_hosts(self):
-        self.assertEqual(assign_venues({1: 4}, {10: 2, 20: 2}), {})
+        result = draw({1: 4}, {10: 2, 20: 2}, offered_seats={}, requested_seats={})
+        self.assertEqual(result.status, DrawStatus.OPTIMAL)
+        self.assertEqual(result.venues, {})
+        self.assertEqual(result.pending_venues, {1})
+        self.assertEqual(result.pending_rides, set())
 
     def test_group_fills_one_host_even_with_another_host_available(self):
         self.assertEqual(assign_venues({1: 4}, {10: 2, 20: 4}), {1: 20})
@@ -31,6 +38,8 @@ class RideAssignmentTests(TestCase):
         )
         self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10})
         self.assertEqual(result.rides, {})
+        self.assertEqual(result.pending_venues, set())
+        self.assertEqual(result.pending_rides, {1})
 
     def test_request_uses_one_car_with_enough_seats_at_the_same_host(self):
         result = draw(
@@ -60,7 +69,10 @@ class RideAssignmentTests(TestCase):
             {1: 1, 2: 1}, {},
             offered_seats={2: 1}, requested_seats={1: 1},
         )
+        self.assertEqual(result.status, DrawStatus.OPTIMAL)
         self.assertEqual(result.rides, {})
+        self.assertEqual(result.pending_venues, {1, 2})
+        self.assertEqual(result.pending_rides, {1})
 
     def test_only_requested_seats_count_for_a_partial_group_request(self):
         result = draw(
@@ -78,6 +90,7 @@ class RideAssignmentTests(TestCase):
         self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10, 4: 10})
         self.assertEqual(len(result.rides), 2)
         self.assertEqual(set(result.rides.values()), {1})
+        self.assertEqual(result.pending_rides, {2, 3, 4} - result.rides.keys())
 
     def test_shared_car_counts_requested_seats_across_groups(self):
         result = draw(
@@ -104,6 +117,8 @@ class DrawPriorityTests(TestCase):
         )
         self.assertEqual(result.venues, {1: 10})
         self.assertEqual(result.rides, {})
+        self.assertEqual(result.pending_venues, {2, 3})
+        self.assertEqual(result.pending_rides, {3})
 
     def test_more_passengers_take_priority_over_more_requests(self):
         result = draw(
@@ -112,6 +127,7 @@ class DrawPriorityTests(TestCase):
         )
         self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10, 4: 10})
         self.assertEqual(result.rides, {2: 1})
+        self.assertEqual(result.pending_rides, {3, 4})
 
     def test_ride_takes_priority_over_using_both_hosts(self):
         result = draw(
@@ -166,3 +182,57 @@ class DrawLotTests(TestCase):
                 self.assertEqual(len(result.venues), 4)
                 self.assertEqual(len(result.rides), 1)
                 self.assertEqual(set(result.venues.values()), {10, 20})
+
+
+class DrawStatusTests(TestCase):
+    def test_interruption_without_a_solution_keeps_every_request_pending(self):
+        with patch.object(cp_model.CpSolver, "solve", return_value=cp_model.UNKNOWN):
+            result = draw(
+                {1: 1, 2: 1}, {10: 2},
+                offered_seats={1: 1}, requested_seats={2: 1},
+            )
+        self.assertEqual(result.status, DrawStatus.NO_SOLUTION)
+        self.assertEqual(result.venues, {})
+        self.assertEqual(result.rides, {})
+        self.assertEqual(result.pending_venues, {1, 2})
+        self.assertEqual(result.pending_rides, {2})
+
+    def test_feasible_solution_stops_optimization_without_claiming_optimality(self):
+        solve = cp_model.CpSolver.solve
+
+        def interrupted(solver, model):
+            solve(solver, model)
+            return cp_model.FEASIBLE
+
+        with patch.object(
+            cp_model.CpSolver, "solve", autospec=True, side_effect=interrupted
+        ) as solve_mock:
+            result = draw({1: 1}, {10: 1}, offered_seats={}, requested_seats={})
+        solve_mock.assert_called_once()
+        self.assertEqual(result.status, DrawStatus.FEASIBLE)
+        self.assertEqual(result.venues, {1: 10})
+        self.assertEqual(result.pending_venues, set())
+
+    def test_interruption_during_lottery_keeps_previous_solution(self):
+        solve = cp_model.CpSolver.solve
+        outcomes = iter([cp_model.OPTIMAL] * 3 + [cp_model.UNKNOWN])
+
+        def interrupted(solver, model):
+            if next(outcomes) == cp_model.UNKNOWN:
+                return cp_model.UNKNOWN
+            return solve(solver, model)
+
+        with patch.object(cp_model.CpSolver, "solve", interrupted):
+            result = draw(
+                {1: 1, 2: 1}, {10: 2},
+                offered_seats={1: 1}, requested_seats={2: 1},
+            )
+        self.assertEqual(result.status, DrawStatus.FEASIBLE)
+        self.assertEqual(result.venues, {1: 10, 2: 10})
+        self.assertEqual(result.rides, {2: 1})
+        self.assertEqual(result.pending_rides, set())
+
+    def test_venue_only_api_rejects_an_incomplete_calculation(self):
+        with patch.object(cp_model.CpSolver, "solve", return_value=cp_model.UNKNOWN):
+            with self.assertRaises(RuntimeError):
+                assign_venues({1: 1}, {10: 1})

@@ -1,20 +1,33 @@
 from dataclasses import dataclass
+from enum import StrEnum
 from random import Random
 
 from ortools.sat.python import cp_model
 
 
+class DrawStatus(StrEnum):
+    OPTIMAL = "optimal"
+    FEASIBLE = "feasible"
+    NO_SOLUTION = "no_solution"
+
+
 @dataclass
 class DrawResult:
+    status: DrawStatus
     venues: dict[int, int]
     rides: dict[int, int]
+    pending_venues: set[int]
+    pending_rides: set[int]
 
 
 def assign_venues(
     group_sizes: dict[int, int], host_capacities: dict[int, int]
 ) -> dict[int, int]:
     """Return assigned group IDs mapped to host IDs for a fixed set of registrations."""
-    return draw(group_sizes, host_capacities, offered_seats={}, requested_seats={}).venues
+    result = draw(group_sizes, host_capacities, offered_seats={}, requested_seats={})
+    if result.status != DrawStatus.OPTIMAL:
+        raise RuntimeError("Could not determine an optimal venue assignment.")
+    return result.venues
 
 
 def draw(
@@ -25,9 +38,19 @@ def draw(
     requested_seats: dict[int, int],
     rng: Random | None = None,
 ) -> DrawResult:
-    """Map group IDs to hosts and requesting group IDs to drivers."""
+    """Return assignments and pending group IDs for the best available solution.
+
+    Only OPTIMAL confirms that every pass, including the lottery, finished.
+    NO_SOLUTION means the solver stopped before finding a valid assignment.
+    """
     if not group_sizes or not host_capacities:
-        return DrawResult(venues={}, rides={})
+        return DrawResult(
+            status=DrawStatus.OPTIMAL,
+            venues={},
+            rides={},
+            pending_venues=set(group_sizes),
+            pending_rides=set(requested_seats),
+        )
 
     model = cp_model.CpModel()
     assigned = {
@@ -75,7 +98,6 @@ def draw(
     for driver, available in offered_seats.items():
         model.add(sum(seats_by_driver[driver]) <= available)
 
-    solver = cp_model.CpSolver()
     guest_count = sum(
         group_sizes[group_id] * choice for (group_id, _), choice in assigned.items()
     )
@@ -89,28 +111,48 @@ def draw(
     if rides:
         objectives.append(passenger_count)
     objectives.append(host_count)
-    for objective in objectives:
-        model.maximize(objective)
-        if solver.solve(model) != cp_model.OPTIMAL:
-            raise RuntimeError("Could not determine an optimal allocation.")
-        model.add(objective == solver.value(objective))
 
     # Only allocations preserving all three maxima can compete in the draw.
     choices = [*assigned.values(), *rides.values()]
     (rng or Random()).shuffle(choices)
-    model.maximize(sum(rank * choice for rank, choice in enumerate(choices, start=1)))
-    if solver.solve(model) != cp_model.OPTIMAL:
-        raise RuntimeError("Could not complete the draw.")
+    objectives.append(sum(rank * choice for rank, choice in enumerate(choices, start=1)))
 
-    return DrawResult(
-        venues={
+    status = DrawStatus.NO_SOLUTION
+    solution = None
+    for objective in objectives:
+        model.maximize(objective)
+        solver = cp_model.CpSolver()
+        outcome = solver.solve(model)
+        if outcome == cp_model.UNKNOWN:
+            # An interrupted later pass can still use the last valid assignment.
+            break
+        if outcome not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            raise RuntimeError(f"Draw failed: {solver.status_name(outcome)}")
+        solution = solver
+        status = DrawStatus.FEASIBLE
+        if outcome == cp_model.FEASIBLE:
+            break
+        model.add(objective == solver.value(objective))
+    else:
+        status = DrawStatus.OPTIMAL
+
+    venues = {}
+    assigned_rides = {}
+    if solution is not None:
+        venues = {
             group_id: host_id
             for (group_id, host_id), choice in assigned.items()
-            if solver.boolean_value(choice)
-        },
-        rides={
+            if solution.boolean_value(choice)
+        }
+        assigned_rides = {
             passenger: driver
             for (passenger, driver), ride in rides.items()
-            if solver.boolean_value(ride)
-        },
+            if solution.boolean_value(ride)
+        }
+    return DrawResult(
+        status=status,
+        venues=venues,
+        rides=assigned_rides,
+        pending_venues=group_sizes.keys() - venues.keys(),
+        pending_rides=requested_seats.keys() - assigned_rides.keys(),
     )
