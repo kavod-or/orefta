@@ -302,6 +302,94 @@ class EmailJobTests(TestCase):
         self.assertEqual(EmailJob.objects.count(), 1)
 
 
+class HostDrawNotificationTests(TestCase):
+    def setUp(self):
+        self.event = create_event()
+        self.cutoff = self.event.registration_deadline
+        self.before = self.cutoff - timedelta(seconds=1)
+
+    def host(self, email, *, confirmed=True, cancelled=False):
+        registration = Registration.objects.create(
+            event=self.event, email=email,
+            email_confirmed_at=self.before if confirmed else None,
+            cancelled_at=self.before if cancelled else None,
+        )
+        return HostRegistration.objects.create(registration=registration, capacity=2)
+
+    def run_worker(self):
+        call_command("run_worker", "--at", self.cutoff.isoformat(), stdout=StringIO())
+
+    def test_worker_notifies_each_eligible_host_once_and_only_hosts(self):
+        hosts = [self.host("first@example.org"), self.host("second@example.org")]
+        self.host("cancelled@example.org", cancelled=True)
+        self.host("unconfirmed@example.org", confirmed=False)
+        GuestRegistration.objects.create(
+            registration=Registration.objects.create(
+                event=self.event, email="guest@example.org", email_confirmed_at=self.before,
+            ),
+            first_name="Ada", last_name="Meyer",
+        )
+        self.run_worker()
+        self.run_worker()
+
+        assigned = Allocation.objects.get().assignments.get().host.registration
+        messages = {message.to[0]: message for message in mail.outbox}
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertCountEqual(messages, [host.email for host in hosts])
+        jobs = EmailJob.objects.filter(trigger=EmailJob.HOST_DRAW)
+        self.assertCountEqual(
+            jobs.values_list("registration_id", flat=True), [host.registration_id for host in hosts],
+        )
+        for recipient, message in messages.items():
+            self.assertEqual(
+                message.subject, "Orefta – Die Anmeldung für Christmas 2027 ist geschlossen",
+            )
+            self.assertIn("10. Dezember 2027 um 18:00 Uhr", message.body)
+            self.assertNotIn("Ada", message.body)
+            self.assertNotIn("Meyer", message.body)
+            self.assertNotIn("/access/", message.body)
+            if recipient == assigned.email:
+                self.assertIn("persönlichen Link", message.body)
+                self.assertIn("Essensbeiträge", message.body)
+                self.assertIn("Wegbeschreibung", message.body)
+            else:
+                self.assertIn("Du musst im Moment nichts tun.", message.body)
+                self.assertNotIn("Essensbeiträge", message.body)
+
+    def test_delivery_uses_current_assignment_and_deadline(self):
+        host = self.host("host@example.org")
+        for _ in range(2):
+            GuestRegistration.objects.create(
+                registration=Registration.objects.create(event=self.event, email_confirmed_at=self.before),
+            )
+        with patch("events.management.commands.run_worker.deliver_pending_emails", return_value=0):
+            self.run_worker()
+        self.assertEqual(EmailJob.objects.get().registration_id, host.registration_id)
+        self.assertEqual(GroupAssignment.objects.count(), 2)
+        GroupAssignment.objects.update(host=None)
+        self.event.task_deadline += timedelta(days=1)
+        self.event.save(update_fields=["task_deadline"])
+
+        self.run_worker()
+        message, = mail.outbox
+        self.assertIn("11. Dezember 2027 um 18:00 Uhr", message.body)
+        self.assertIn("Du musst im Moment nichts tun.", message.body)
+
+    def test_failed_notification_write_rolls_back_draw_and_retry_queues_one_job(self):
+        self.host("host@example.org")
+        with (
+            patch.object(EmailJob.objects, "bulk_create", side_effect=DatabaseError),
+            self.assertLogs("events.worker", level="ERROR"),
+        ):
+            self.run_worker()
+        self.assertFalse(Allocation.objects.exists())
+        self.assertFalse(EmailJob.objects.filter(trigger=EmailJob.HOST_DRAW).exists())
+        retry = self.cutoff + timedelta(minutes=1)
+        call_command("run_worker", "--at", retry.isoformat(), stdout=StringIO())
+        self.assertEqual(Allocation.objects.count(), 1)
+        self.assertEqual(EmailJob.objects.get(trigger=EmailJob.HOST_DRAW).status, EmailJob.Status.SENT)
+
+
 @override_settings(ADMIN_NOTIFICATION_EMAIL="organizer@example.org")
 class DrawRetryTests(TestCase):
     def setUp(self):
@@ -417,17 +505,27 @@ class WorkerLoopTests(TransactionTestCase):
         event = create_event()
         before = event.registration_deadline - timedelta(seconds=1)
         host = HostRegistration.objects.create(
-            registration=Registration.objects.create(event=event, email_confirmed_at=before),
-            capacity=2,
+            registration=Registration.objects.create(
+                event=event, email="host@example.org", email_confirmed_at=before,
+            ),
+            capacity=3,
         )
         guest = GuestRegistration.objects.create(
             registration=Registration.objects.create(event=event, email_confirmed_at=before),
         )
         member = GroupMember.objects.create(guest=guest, first_name="Ada", last_name="Meyer")
+        GroupMember.objects.create(guest=guest, first_name="Ben", last_name="Meyer")
+        for travel in (Travel.OFFER, Travel.REQUEST):
+            GuestRegistration.objects.create(
+                registration=Registration.objects.create(event=event, email_confirmed_at=before),
+                travel=travel, seats=1,
+            )
         instant = event.registration_deadline.isoformat()
         call_command("run_worker", "--at", instant, stdout=StringIO())
         allocation = Allocation.objects.get()
-        assigned = allocation.assignments.get()
+        assigned = allocation.assignments.get(group__registration=guest.registration)
+        self.assertEqual(allocation.assignments.pending_venues().count(), 2)
+        self.assertEqual(allocation.assignments.pending_rides().count(), 1)
         self.assertEqual(assigned.host.registration, host.registration)
         self.assertEqual(assigned.identifier, "A")
         self.assertEqual(assigned.people.get(member=member).number, 2)
@@ -437,10 +535,12 @@ class WorkerLoopTests(TransactionTestCase):
             call_command("run_worker", "--at", instant, stdout=StringIO())
             solver.assert_not_called()
         self.assertEqual(Allocation.objects.get(), allocation)
-        reloaded = allocation.assignments.get()
+        reloaded = allocation.assignments.get(group__registration=guest.registration)
         self.assertEqual(reloaded, assigned)
         self.assertEqual(reloaded.identifier, "A")
         self.assertEqual(reloaded.people.get(member=member).number, 2)
+        self.assertEqual(EmailJob.objects.get().status, EmailJob.Status.SENT)
+        self.assertEqual(len(mail.outbox), 1)
 
     def test_loop_runs_immediately_and_refreshes_the_clock_every_30_seconds(self):
         create_event()

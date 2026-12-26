@@ -3,7 +3,8 @@ from django.db import transaction
 from .draw import DrawStatus, draw
 from .identifiers import assign_identifiers
 from .models import (
-    Allocation, AssignedPerson, CompletedDeadline, EventPhase, GroupAssignment, GroupMember, Travel,
+    Allocation, AssignedPerson, CompletedDeadline, EmailJob, EventPhase, GroupAssignment,
+    GroupMember, Travel,
 )
 
 
@@ -17,7 +18,7 @@ def apply_draw(deadline):
     if existing is not None:
         return existing
 
-    registrations = list(deadline.frozenregistration_set.all())
+    registrations = list(deadline.frozenregistration_set.select_related("registration"))
     group_sizes = {row.pk: row.group_size for row in registrations if row.group_size is not None}
     host_capacities = {
         row.pk: row.host_capacity for row in registrations if row.host_capacity is not None
@@ -42,4 +43,14 @@ def apply_draw(deadline):
         for group_id in group_sizes
     ])
     assign_identifiers(allocation.assignments, GroupMember, AssignedPerson)
+    EmailJob.objects.bulk_create([
+        EmailJob(
+            event_id=deadline.event_id,
+            registration_id=row.registration_id,
+            recipient=row.registration.email,
+            trigger=EmailJob.HOST_DRAW,
+        )
+        for row in registrations
+        if row.host_capacity is not None and row.registration.email
+    ])
     return allocation

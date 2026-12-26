@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from django.views.decorators.debug import sensitive_variables
 
-from .models import EmailJob, EventPhase, HostRegistration
+from .models import EmailJob, EventPhase, FrozenRegistration, HostRegistration
 from .personal_links import registration_for_token
 
 
@@ -33,6 +33,33 @@ def registration_closed_message(job):
         }
 
     return build_message(job, subject, body)
+
+
+def host_draw_message(job):
+    host = FrozenRegistration.objects.filter(
+        deadline__event_id=job.event_id,
+        deadline__allocation__isnull=False,
+        registration_id=job.registration_id,
+        registration__email=job.recipient,
+        host_capacity__isnull=False,
+    ).first()
+    if not host:
+        raise ValueError("Missing host for draw notification.")
+
+    message = registration_closed_message(job)
+    with translation.override(settings.LANGUAGE_CODE):
+        if host.hosted_groups.exists():
+            instruction = _(
+                "Open your personal link from the registration email. "
+                "Assign food contributions and add directions to your home."
+            )
+        else:
+            instruction = _(
+                "You currently have no guests assigned to you. "
+                "There is nothing you need to do at the moment."
+            )
+    message.body = f"{message.body}\n\n{instruction}"
+    return message
 
 
 @sensitive_variables("link")
@@ -107,6 +134,7 @@ def build_message(job, subject, body):
 
 MESSAGE_BUILDERS = {
     EventPhase.TASK_ALLOCATION: registration_closed_message,
+    EmailJob.HOST_DRAW: host_draw_message,
     EmailJob.PERSONAL_LINK: personal_link_message,
     EmailJob.HOST_CANCELLATION: host_cancellation_message,
     EmailJob.DRAW_FAILED: draw_failure_message,

@@ -52,6 +52,26 @@ class RegistrationFixture:
 
 
 class RegistrationEditTests(RegistrationFixture, TestCase):
+    def test_guest_session_after_draw_contains_no_host_details(self):
+        self.guest()
+        host = HostRegistration.objects.create(
+            registration=Registration.objects.create(
+                event=self.event, email="host@example.org", email_confirmed_at=self.clock.return_value,
+            ),
+            first_name="Nora", last_name="Schuster", mobile="01571112222",
+            address="Beispielstraße 18", capacity=1,
+        )
+        self.clock.return_value = self.event.registration_deadline
+        call_command("run_worker", stdout=StringIO())
+        self.assertEqual(EmailJob.objects.get(trigger=EmailJob.HOST_DRAW).registration, host.registration)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [host.email])
+        for url in (self.summary, self.edit):
+            response = self.client.get(url, secure=True, follow=True)
+            self.assertContains(response, self.registration.email)
+            for value in (host.first_name, host.last_name, host.mobile, host.address, host.email):
+                self.assertNotContains(response, value)
+
     def form_data(self):
         page = self.client.get(self.edit, secure=True)
         self.assertContains(page, 'name="form_key"')

@@ -344,6 +344,7 @@ class AssignedPerson(models.Model):
 class EmailJob(models.Model):
     PERSONAL_LINK = "personal_link"
     HOST_CANCELLATION = "host_cancellation"
+    HOST_DRAW = "host_draw"
     DRAW_FAILED = "draw_failed"
     DRAW_STOPPED = "draw_stopped"
 

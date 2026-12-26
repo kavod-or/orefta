@@ -101,6 +101,15 @@ msgstr "Orefta – Die Anmeldung für %(title)s ist geschlossen"
 msgid "Task allocation runs until %(date)s at %(time)s."
 msgstr "Die Aufgabenverteilung läuft bis zum %(date)s um %(time)s Uhr."
 
+msgid "Host notification after the draw"
+msgstr "Gastgeberbenachrichtigung nach der Auslosung"
+
+msgid "Open your personal link from the registration email. Assign food contributions and add directions to your home."
+msgstr "Öffne deinen persönlichen Link aus der Anmeldebestätigung. Verteile die Essensbeiträge und trage eine Wegbeschreibung zu dir ein."
+
+msgid "You currently have no guests assigned to you. There is nothing you need to do at the moment."
+msgstr "Dir sind derzeit keine Gäste zugeteilt. Du musst im Moment nichts tun."
+
 msgid "Failed email"
 msgstr "Fehlgeschlagene E-Mail"
 
