@@ -1,12 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
+from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.core import mail
 from django.core.management import call_command
-from django.db import DatabaseError
-from django.test import Client, TestCase, override_settings
+from django.db import DatabaseError, connections, transaction
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from .models import (
@@ -16,10 +18,12 @@ from .models import (
 from .personal_links import issue_personal_link, revoke_link
 from .signup import GuestForm
 from .test_worker import create_event
+from .worker import complete_deadline, due_deadlines
 
 
-class RegistrationTestCase(TestCase):
+class RegistrationFixture:
     def setUp(self):
+        super().setUp()
         self.event = create_event()
         self.clock = self.enterContext(patch("django.utils.timezone.now"))
         self.clock.return_value = self.event.registration_deadline - timedelta(hours=1)
@@ -36,13 +40,18 @@ class RegistrationTestCase(TestCase):
     def open_link(self, token):
         return self.client.post("/access/", {"token": token}, secure=True)
 
+    def second_device(self):
+        device = Client()
+        device.post("/access/", {"token": self.token}, secure=True)
+        return device
+
     def guest(self):
         return GuestRegistration.objects.create(
             registration=self.registration, travel=Travel.INDEPENDENT, **self.contact
         )
 
 
-class RegistrationEditTests(RegistrationTestCase):
+class RegistrationEditTests(RegistrationFixture, TestCase):
     def form_data(self):
         page = self.client.get(self.edit, secure=True)
         self.assertContains(page, 'name="form_key"')
@@ -113,7 +122,9 @@ class RegistrationEditTests(RegistrationTestCase):
         page = self.client.get(self.edit, secure=True)
         self.assertEqual(page.context["form"].travel["requested_seats"].value(), 1)
         self.assertEqual(page.context["form"].travel["travel"].value(), Travel.REQUEST)
-        self.assertRedirects(self.submit({**data, "travel": "independent"}), self.summary)
+        self.assertRedirects(
+            self.submit({**self.form_data(), "travel": "independent"}), self.summary
+        )
         guest.refresh_from_db()
         self.assertEqual(guest.travel, Travel.INDEPENDENT)
         self.assertIsNone(guest.seats)
@@ -250,13 +261,30 @@ class RegistrationEditTests(RegistrationTestCase):
         guest.refresh_from_db()
         self.assertEqual(guest.first_name, "Lea")
 
+    def test_second_device_cannot_overwrite_saved_host_changes(self):
+        host = HostRegistration.objects.create(
+            registration=self.registration, address="Beispielstraße 1", capacity=2, **self.contact
+        )
+        device = self.second_device()
+        old = device.get(self.edit, secure=True).context["form_key"]
+        data = {**self.contact, "address": host.address, "capacity": "3"}
+        self.assertRedirects(self.submit({**data, **self.form_data()}), self.summary)
+        response = device.post(self.edit, {
+            **data, "form_key": old, "capacity": "5",
+        }, secure=True, follow=True)
+        self.assertContains(response, "Die Anmeldung wurde inzwischen geändert.")
+        self.assertContains(response, "Zusätzliche Gäste – 3")
+        self.assertNotContains(response, "Deine Änderungen wurden gespeichert.")
+        host.refresh_from_db()
+        self.assertEqual(host.capacity, 3)
+
     def test_registration_without_role_details_stays_read_only(self):
         self.assertNotContains(self.client.get(self.summary, secure=True), "Anmeldung bearbeiten")
         self.assertRedirects(self.client.get(self.edit, secure=True), self.summary)
 
 
 @override_settings(ADMIN_NOTIFICATION_EMAIL="organizer@example.org")
-class CancellationTests(RegistrationTestCase):
+class CancellationTests(RegistrationFixture, TestCase):
     def setUp(self):
         super().setUp()
         self.cancel = reverse("cancel_registration")
@@ -408,7 +436,7 @@ class CancellationTests(RegistrationTestCase):
         )
 
 
-class MemberCancellationTests(RegistrationTestCase):
+class MemberCancellationTests(RegistrationFixture, TestCase):
     def setUp(self):
         super().setUp()
         self.cancel = reverse("cancel_member")
@@ -447,6 +475,42 @@ class MemberCancellationTests(RegistrationTestCase):
         self.assertNotContains(summary, "Tom Meyer")
         for name in ("Lea Weber", "Ada Klein", "Mia Schulz"):
             self.assertContains(summary, name)
+
+    def test_repeated_cancellation_and_old_form_cannot_restore_a_member(self):
+        device = self.second_device()
+        edit = device.get(self.edit, secure=True)
+        data = {
+            **self.contact, "form_key": edit.context["form_key"], "travel": "independent",
+        }
+        for index, person in enumerate((self.first, self.second, self.third)):
+            data[f"member-{index}-first_name"] = person.first_name
+            data[f"member-{index}-last_name"] = person.last_name
+
+        confirmation = self.confirmation(self.second)
+        self.assertRedirects(self.client.post(self.cancel, confirmation), self.summary)
+        repeated = self.client.post(self.cancel, confirmation, follow=True)
+        self.assertContains(repeated, "Die Anmeldung wurde inzwischen geändert.")
+        response = device.post(self.edit, data, secure=True, follow=True)
+        self.assertContains(response, "Die Anmeldung wurde inzwischen geändert.")
+        self.assertContains(response, "Ada Klein")
+        self.assertContains(response, "Mia Schulz")
+        self.assertNotContains(response, "Tom Meyer")
+        self.assertCountEqual(self.group.members.all(), [self.first, self.third])
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.registration.refresh_from_db()
+        self.assertEqual(self.registration.revision, 1)
+
+    def test_old_whole_group_confirmation_cannot_cancel_the_reduced_group(self):
+        device = self.second_device()
+        url = reverse("cancel_registration")
+        data = {"confirm": device.get(url, secure=True).context["confirmation"]}
+        self.assertRedirects(
+            self.client.post(self.cancel, self.confirmation(self.first)), self.summary
+        )
+        response = device.post(url, data, secure=True, follow=True)
+        self.assertContains(response, "Die Anmeldung wurde inzwischen geändert.")
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.assertEqual(self.group.guest_count, 3)
 
     def test_confirmation_is_bound_to_one_member_even_with_identical_names(self):
         self.second.first_name = self.first.first_name
@@ -628,3 +692,78 @@ class MemberCancellationTests(RegistrationTestCase):
         summary = self.client.get(self.summary)
         self.assertContains(summary, "Lea Weber")
         self.assertNotContains(summary, "Person abmelden")
+
+
+class ConcurrentRegistrationTests(RegistrationFixture, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.group = self.guest()
+        self.validated = Barrier(2)
+        original = GuestForm.is_valid
+
+        def wait_after_validation(form):
+            valid = original(form)
+            if valid:
+                self.validated.wait(timeout=10)
+            return valid
+
+        self.enterContext(patch.object(GuestForm, "is_valid", wait_after_validation))
+
+    def submit(self, client, data):
+        try:
+            return client.post(self.edit, data, secure=True, follow=True)
+        finally:
+            connections.close_all()
+
+    def edit_data(self, client, name):
+        page = client.get(self.edit, secure=True)
+        return {
+            **self.contact, "form_key": page.context["form_key"], "travel": "independent",
+            "member-0-first_name": name, "member-0-last_name": "Meyer",
+        }
+
+    def test_concurrent_edits_from_the_same_revision_add_one_member_only(self):
+        other = self.second_device()
+        first = self.edit_data(self.client, "Tom")
+        second = self.edit_data(other, "Ada")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [
+                pool.submit(self.submit, self.client, first),
+                pool.submit(self.submit, other, second),
+            ]
+            responses = [job.result(timeout=15) for job in jobs]
+        self.assertEqual(self.group.guest_count, 2)
+        self.registration.refresh_from_db()
+        self.assertEqual(self.registration.revision, 1)
+        member = self.group.members.get()
+        self.assertIn(member.first_name, ("Tom", "Ada"))
+        for response in responses:
+            self.assertContains(response, member.first_name)
+        results = [response.content.decode() for response in responses]
+        self.assertEqual(sum("Die Anmeldung wurde inzwischen geändert." in r for r in results), 1)
+        self.assertEqual(sum("Deine Änderungen wurden gespeichert." in r for r in results), 1)
+
+    def test_worker_closes_registration_while_an_edit_is_in_progress(self):
+        data = self.edit_data(self.client, "Tom")
+        deadline, = due_deadlines([self.event], self.event.registration_deadline)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            # The worker holds the event lock while the other connection validates its form.
+            with transaction.atomic():
+                self.assertTrue(complete_deadline(deadline))
+                job = pool.submit(self.submit, self.client, data)
+                self.validated.wait(timeout=10)
+                self.clock.return_value = self.event.registration_deadline
+            response = job.result(timeout=15)
+
+        self.assertContains(response, "Die Anmeldefrist ist abgelaufen.")
+        self.assertNotContains(response, "Die Anmeldung wurde inzwischen geändert.")
+        self.assertNotContains(response, "Deine Änderungen wurden gespeichert.")
+        self.assertEqual(self.group.guest_count, 1)
+        self.registration.refresh_from_db()
+        self.assertEqual(self.registration.revision, 0)
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.event.registration_deadline = self.event.task_deadline
+        self.event.save(update_fields=["registration_deadline"])
+        self.assertRedirects(self.client.post(self.edit, data, secure=True), self.summary)
+        self.assertEqual(self.group.guest_count, 1)
+        self.assertEqual(self.event.registration_cutoff(), deadline.scheduled_at)

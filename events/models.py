@@ -136,6 +136,7 @@ class Registration(models.Model):
     email = models.EmailField(null=True)
     email_confirmed_at = models.DateTimeField(null=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, editable=False)
+    revision = models.PositiveBigIntegerField(default=0, editable=False)
 
     objects = RegistrationQuerySet.as_manager()
 

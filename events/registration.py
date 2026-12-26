@@ -2,6 +2,7 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.signing import BadSignature, Signer
 from django.db import transaction
 from django.forms.models import model_to_dict
 from django.shortcuts import redirect, render
@@ -48,6 +49,31 @@ def registration_page(request):
     })
 
 
+def form_signer(request, action):
+    # A form is valid only for the session and action that issued it.
+    return Signer(salt=f"registration.{action}.{request.COOKIES[COOKIE_NAME]}")
+
+
+def stale_form(request):
+    # A deadline or full cancellation may have intervened while waiting for the lock.
+    link = participant_link(request)
+    if link and link.registration.is_open_for_changes():
+        messages.warning(request, _(
+            "This registration has changed. Please review the current details and try again."
+        ))
+    return redirect("registration")
+
+
+def check_submission(request, signer, token, registration):
+    try:
+        version = signer.unsign(token).partition(":")[0]
+    except BadSignature:
+        return invalid_link(request)
+    if version != str(registration.revision):
+        return stale_form(request)
+    return None
+
+
 def lock_open_registration(link):
     # Serialize with deadline completion and check the current link after waiting.
     event = Event.objects.select_for_update().filter(pk=link.registration.event_id).first()
@@ -61,16 +87,23 @@ def lock_open_registration(link):
     registration = Registration.objects.select_for_update().filter(
         pk=link.registration_id, event=event,
     ).first()
-    if not registration:
+    # A second device may have committed between form validation and acquiring the lock.
+    if not registration or registration.revision != link.registration.revision:
         return None
     if not registration.is_open_for_changes(event.registration_cutoff()):
         return None
     return registration
 
 
+def advance_revision(registration, *fields):
+    registration.revision += 1
+    registration.save(update_fields=["revision", *fields])
+
+
 @transaction.atomic
 def save_changes(link, contact, form, venue):
-    if not lock_open_registration(link):
+    registration = lock_open_registration(link)
+    if not registration:
         return False
 
     contact.first_name = form.cleaned_data["first_name"]
@@ -80,6 +113,7 @@ def save_changes(link, contact, form, venue):
         contact.address = venue.cleaned_data["address"]
         contact.capacity = venue.cleaned_data["capacity"]
         contact.save()
+        advance_revision(registration)
         return True
 
     member_ids = list(contact.members.order_by("pk").values_list("pk", flat=True))
@@ -96,6 +130,7 @@ def save_changes(link, contact, form, venue):
         GroupMember(guest=contact, **row.cleaned_data)
         for row in form.members[len(form.existing_members):]
     ])
+    advance_revision(registration)
     return True
 
 
@@ -113,12 +148,14 @@ def edit_registration(request):
     if not contact or not registration.is_open_for_changes():
         return redirect("registration")
 
-    # A form opened before switching registrations must not edit the new one.
-    form_key = salted_hmac("registration.edit", request.COOKIES[COOKIE_NAME]).hexdigest()
+    signer = form_signer(request, "edit")
     post = request.POST.copy()
     if request.method == "POST":
-        if not constant_time_compare(post.get("form_key", ""), form_key) or "remove" in post:
+        if "remove" in post:
             return invalid_link(request)
+        error = check_submission(request, signer, post.get("form_key", ""), registration)
+        if error:
+            return error
         del post["form_key"]
 
     if host:
@@ -130,8 +167,9 @@ def edit_registration(request):
         venue = None
 
     if form.is_valid() and (venue is None or venue.is_valid()):
-        if save_changes(link, contact, form, venue):
-            messages.success(request, _("Your changes have been saved."))
+        if not save_changes(link, contact, form, venue):
+            return stale_form(request)
+        messages.success(request, _("Your changes have been saved."))
         return redirect("registration")
 
     return render(request, "registration/form.html", {
@@ -139,7 +177,7 @@ def edit_registration(request):
         "heading": _("Edit registration"),
         "form": form,
         "venue": venue,
-        "form_key": form_key,
+        "form_key": signer.sign(registration.revision),
         "submit_label": _("Save changes"),
     })
 
@@ -148,13 +186,13 @@ def edit_registration(request):
 def cancel(link):
     registration = lock_open_registration(link)
     if not registration:
-        return
+        return False
     host, guest = registration_details(registration)
     if not (host or guest):
-        return
+        return False
 
     registration.cancelled_at = timezone.now()
-    registration.save(update_fields=["cancelled_at"])
+    advance_revision(registration, "cancelled_at")
     if host:
         EmailJob.objects.create(
             event=registration.event,
@@ -162,6 +200,7 @@ def cancel(link):
             recipient=settings.ADMIN_NOTIFICATION_EMAIL,
             trigger=EmailJob.HOST_CANCELLATION,
         )
+    return True
 
 
 @never_cache
@@ -177,12 +216,13 @@ def cancel_registration(request):
     if not (host or guest) or not registration.is_open_for_changes():
         return redirect("registration")
 
-    # Bind the confirmation to this session and action, including after a registration switch.
-    confirmation = salted_hmac("registration.cancel", request.COOKIES[COOKIE_NAME]).hexdigest()
+    signer = form_signer(request, "cancel")
     if request.method == "POST":
-        if not constant_time_compare(request.POST.get("confirm", ""), confirmation):
-            return invalid_link(request)
-        cancel(link)
+        error = check_submission(request, signer, request.POST.get("confirm", ""), registration)
+        if error:
+            return error
+        if not cancel(link):
+            return stale_form(request)
         return redirect("registration")
 
     return render(request, "registration/cancel.html", {
@@ -190,7 +230,7 @@ def cancel_registration(request):
         "heading": _("Cancel registration"),
         "host": host,
         "group": guest and guest.guest_count > 1,
-        "confirmation": confirmation,
+        "confirmation": signer.sign(registration.revision),
     })
 
 
@@ -215,6 +255,7 @@ def remove_member(link, member, remaining, travel):
     if travel:
         guest.seats = travel.cleaned_data[travel.seat_field]
         guest.save(update_fields=["seats"])
+    advance_revision(registration)
     return True
 
 
@@ -231,27 +272,36 @@ def cancel_member(request):
     if not guest or not registration.is_open_for_changes():
         return redirect("registration")
 
+    member_id = request.POST.get("member")
+    signer = form_signer(request, f"cancel_member.{member_id}")
+    confirming = "confirm" in request.POST
+    if confirming:
+        # Check the revision before looking up a member who may already have left.
+        error = check_submission(request, signer, request.POST["confirm"], registration)
+        if error:
+            return error
+
     choice = forms.ModelChoiceField(queryset=guest.members.all())
     try:
-        member = choice.clean(request.POST.get("member"))
+        member = choice.clean(member_id)
     except ValidationError:
         return invalid_link(request)
 
     # Confirm the same member, group size and travel details that were displayed.
     remaining = guest.guest_count - 1
-    confirmation = salted_hmac(
-        "registration.cancel_member",
-        f"{request.COOKIES[COOKIE_NAME]}:{member.pk}:{member.first_name}:{member.last_name}:"
-        f"{remaining}:{guest.travel}:{guest.seats}",
+    details = salted_hmac(
+        "registration.member_details",
+        f"{member.first_name}:{member.last_name}:{remaining}:{guest.travel}:{guest.seats}",
     ).hexdigest()
-    confirming = "confirm" in request.POST
+    confirmation = signer.sign(f"{registration.revision}:{details}")
     if confirming and not constant_time_compare(request.POST["confirm"], confirmation):
         return invalid_link(request)
 
     travel = TravelForm.for_removal(guest, remaining, request.POST if confirming else None)
     if confirming and (travel is None or travel.is_valid()):
-        if remove_member(link, member, remaining, travel):
-            messages.success(request, _("The group member has been removed."))
+        if not remove_member(link, member, remaining, travel):
+            return stale_form(request)
+        messages.success(request, _("The group member has been removed."))
         return redirect("registration")
 
     return render(request, "registration/cancel.html", {
