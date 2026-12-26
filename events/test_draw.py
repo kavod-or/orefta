@@ -1,3 +1,4 @@
+from random import Random
 from unittest import TestCase
 
 from .draw import assign_venues, draw
@@ -132,3 +133,36 @@ class DrawPriorityTests(TestCase):
     def test_independent_guests_use_both_hosts(self):
         assignments = assign_venues({1: 1, 2: 1}, {10: 2, 20: 2})
         self.assertCountEqual(assignments.values(), [10, 20])
+
+
+class DrawLotTests(TestCase):
+    def test_either_equally_suitable_host_can_receive_the_guest(self):
+        hosts = []
+        for seed in (0, 1):
+            result = draw(
+                {1: 1}, {10: 2, 20: 2},
+                offered_seats={}, requested_seats={}, rng=Random(seed),
+            )
+            hosts.append(result.venues[1])
+        self.assertCountEqual(hosts, [10, 20])
+
+    def test_either_equally_suitable_driver_can_take_the_passenger(self):
+        drivers = []
+        for seed in (0, 1):
+            result = draw(
+                {1: 1, 2: 1, 3: 1}, {10: 3},
+                offered_seats={1: 1, 2: 1}, requested_seats={3: 1}, rng=Random(seed),
+            )
+            drivers.append(result.rides[3])
+        self.assertCountEqual(drivers, [1, 2])
+
+    def test_draw_preserves_all_three_maxima(self):
+        for seed in range(10):
+            with self.subTest(seed=seed):
+                result = draw(
+                    {1: 1, 2: 1, 3: 1, 4: 1}, {10: 3, 20: 3},
+                    offered_seats={1: 1}, requested_seats={2: 1, 3: 1}, rng=Random(seed),
+                )
+                self.assertEqual(len(result.venues), 4)
+                self.assertEqual(len(result.rides), 1)
+                self.assertEqual(set(result.venues.values()), {10, 20})

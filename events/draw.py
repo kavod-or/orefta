@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from random import Random
 
 from ortools.sat.python import cp_model
 
@@ -22,6 +23,7 @@ def draw(
     *,
     offered_seats: dict[int, int],
     requested_seats: dict[int, int],
+    rng: Random | None = None,
 ) -> DrawResult:
     """Map group IDs to hosts and requesting group IDs to drivers."""
     if not group_sizes or not host_capacities:
@@ -92,6 +94,13 @@ def draw(
         if solver.solve(model) != cp_model.OPTIMAL:
             raise RuntimeError("Could not determine an optimal allocation.")
         model.add(objective == solver.value(objective))
+
+    # Only allocations preserving all three maxima can compete in the draw.
+    choices = [*assigned.values(), *rides.values()]
+    (rng or Random()).shuffle(choices)
+    model.maximize(sum(rank * choice for rank, choice in enumerate(choices, start=1)))
+    if solver.solve(model) != cp_model.OPTIMAL:
+        raise RuntimeError("Could not complete the draw.")
 
     return DrawResult(
         venues={
