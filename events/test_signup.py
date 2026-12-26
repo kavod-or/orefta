@@ -6,6 +6,7 @@ from django.urls import reverse
 
 from .models import (
     CompletedDeadline, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration,
+    Travel,
 )
 from .test_worker import create_event
 
@@ -144,6 +145,7 @@ class SignupTests(TestCase):
         data = {
             "first_name": "Lea", "last_name": "Weber",
             "email": "lea@example.org", "mobile": "0157 00000000",
+            "travel": Travel.INDEPENDENT,
         }
         response = self.client.post(url, data)
         self.assertContains(response, "Deine Anmeldung wurde gespeichert.")
@@ -160,6 +162,7 @@ class SignupTests(TestCase):
         data = {
             "first_name": "Lea", "last_name": "Weber",
             "email": "lea@example.org", "mobile": "0157 00000000",
+            "travel": Travel.INDEPENDENT,
         }
         for field, value in (
             ("first_name", " "), ("last_name", ""), ("email", ""),
@@ -170,7 +173,7 @@ class SignupTests(TestCase):
                 self.assertIn(field, response.context["form"].errors)
                 self.assertContains(response, 'aria-invalid="true"')
                 for name, entered in data.items():
-                    if name != field:
+                    if name not in (field, "travel"):
                         self.assertContains(response, f'value="{entered}"')
                 self.assertFalse(Registration.objects.exists())
 
@@ -178,6 +181,7 @@ class SignupTests(TestCase):
         return {
             "first_name": "Lea", "last_name": "Weber",
             "email": "lea@example.org", "mobile": "0157 00000000",
+            "travel": Travel.INDEPENDENT,
             "member-0-first_name": "Amir", "member-0-last_name": "Kaya",
             "member-1-first_name": "Mia", "member-1-last_name": "Weber",
         }
@@ -251,3 +255,56 @@ class SignupTests(TestCase):
                 self.client.post(url, self.group_data())
         self.assertFalse(Registration.objects.exists())
         self.assertFalse(GuestRegistration.objects.exists())
+
+    def test_guest_must_choose_how_to_travel(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        form = self.client.get(url)
+        self.assertContains(form, "Wie reist du an?")
+        self.assertNotContains(form, "checked")
+        self.assertNotContains(self.client.get(self.landing + "host/"), "Wie reist du an?")
+        for choice in ("", "unknown"):
+            response = self.client.post(url, {**self.group_data(), "travel": choice})
+            self.assertIn("travel", response.context["form"].travel.errors)
+            self.assertFalse(Registration.objects.exists())
+
+    def test_only_the_selected_seat_count_is_saved(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        for choice, seats in (
+            (Travel.INDEPENDENT, None), (Travel.OFFER, 4), (Travel.REQUEST, 3),
+        ):
+            with self.subTest(choice=choice):
+                response = self.client.post(url, {
+                    **self.group_data(), "travel": choice, "offered_seats": "4",
+                    "requested_seats": "3",
+                })
+                self.assertContains(response, "Deine Anmeldung wurde gespeichert.")
+                guest = GuestRegistration.objects.get(travel=choice)
+                self.assertEqual(guest.seats, seats)
+                self.assertEqual(guest.guest_count, 3)
+
+    def test_ride_counts_must_be_positive_whole_numbers(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        for choice, field in ((Travel.OFFER, "offered_seats"), (Travel.REQUEST, "requested_seats")):
+            for value in ("", "0", "-1", "1.5", "abc"):
+                with self.subTest(choice=choice, value=value):
+                    response = self.client.post(url, {
+                        **self.group_data(), "travel": choice, field: value,
+                    })
+                    self.assertIn(field, response.context["form"].travel.errors)
+                    self.assertFalse(Registration.objects.exists())
+
+    def test_requested_seats_follow_the_current_group_size(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        data = {**self.group_data(), "travel": Travel.REQUEST, "requested_seats": "3"}
+        response = self.client.post(url, {**data, "remove": "0"})
+        self.assertContains(response, 'value="3"')
+        self.assertContains(response, "checked")
+        self.assertFalse(Registration.objects.exists())
+        del data["member-0-first_name"]
+        del data["member-0-last_name"]
+        response = self.client.post(url, data)
+        self.assertContains(response, "Du kannst höchstens so viele Plätze anfragen")
+        self.assertContains(response, 'value="3"')
+        self.assertFalse(Registration.objects.exists())
+        self.client.post(url, {**data, "requested_seats": "1"})
+        self.assertEqual(GuestRegistration.objects.get().seats, 1)

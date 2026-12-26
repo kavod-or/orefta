@@ -49,6 +49,20 @@
                 formaction="#id_member-{{ form.members|length }}-first_name">
           {% translate "Add person" %}
         </button>
+        <fieldset class="travel">
+          <legend>{{ form.travel.travel.label }}</legend>
+          {{ form.travel.travel }}
+          {{ form.travel.travel.errors }}
+          {% for field in form.travel %}
+            {% if field.name != "travel" %}
+              <div class="field {{ field.name }}">
+                {{ field.label_tag }}
+                {{ field }}
+                {{ field.errors }}
+              </div>
+            {% endif %}
+          {% endfor %}
+        </fieldset>
       {% endif %}
       <button class="button" type="submit"{% if step == 2 %} name="finish"{% endif %}>{{ submit_label }}</button>
     </fieldset>

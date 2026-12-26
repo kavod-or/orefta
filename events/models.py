@@ -166,7 +166,32 @@ class ContactDetails(models.Model):
         abstract = True
 
 
+class Travel(models.TextChoices):
+    INDEPENDENT = "independent", _("I will travel independently")
+    OFFER = "offer", _("I can offer a ride")
+    REQUEST = "request", _("I need a ride")
+
+
 class GuestRegistration(ContactDetails):
+    # Registrations made before travel choices were introduced have no recorded choice.
+    travel = models.CharField(max_length=16, choices=Travel.choices, null=True)
+    seats = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(travel__isnull=True, seats__isnull=True)
+                    | models.Q(travel=Travel.INDEPENDENT, travel__isnull=False, seats__isnull=True)
+                    | models.Q(
+                        travel__in=[Travel.OFFER, Travel.REQUEST], travel__isnull=False,
+                        seats__gte=1, seats__isnull=False,
+                    )
+                ),
+                name="guest_travel_seats_consistent",
+            )
+        ]
+
     @property
     def guest_count(self):
         return 1 + self.members.count()

@@ -9,7 +9,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .models import (
-    Event, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration,
+    Event, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration, Travel,
 )
 
 
@@ -25,11 +25,51 @@ class ContactForm(NameForm):
     )
 
 
+class TravelForm(forms.Form):
+    travel = forms.ChoiceField(
+        choices=Travel.choices, widget=forms.RadioSelect, label=_("How will you travel?")
+    )
+    offered_seats = forms.IntegerField(
+        label=_("How many seats are free in addition to your own group?"),
+        required=False, min_value=1, max_value=2**31 - 1,
+        widget=forms.TextInput(attrs={"inputmode": "numeric"}),
+    )
+    requested_seats = forms.IntegerField(
+        label=_("How many people need a seat?"),
+        required=False, min_value=1, widget=forms.TextInput(attrs={"inputmode": "numeric"}),
+    )
+
+    def __init__(self, post, *, editing, guest_count):
+        self.guest_count = guest_count
+        self.seat_field = {
+            Travel.OFFER: "offered_seats", Travel.REQUEST: "requested_seats",
+        }.get(post.get("travel"))
+        values = {"travel": post.get("travel")}
+        if self.seat_field:
+            values[self.seat_field] = post.get(self.seat_field)
+        super().__init__(None if editing or not post else values, initial=values)
+        for name in ("offered_seats", "requested_seats"):
+            field = self.fields[name]
+            field.error_messages["invalid"] = _("Enter a whole number of at least 1.")
+            field.error_messages["min_value"] = field.error_messages["invalid"]
+
+    def clean(self):
+        data = super().clean()
+        if self.seat_field in data and data[self.seat_field] is None:
+            self.add_error(self.seat_field, _("Enter the number of seats."))
+        if data.get("requested_seats") and data["requested_seats"] > self.guest_count:
+            self.add_error("requested_seats", _(
+                "You cannot request more seats than there are people in your group."
+            ))
+        return data
+
+
 class GuestForm(ContactForm):
     def __init__(self, post):
         editing = "add" in post or "remove" in post
         super().__init__(None if editing or not post else post, initial=post)
         self.members = self.member_forms(post, editing)
+        self.travel = TravelForm(post, editing=editing, guest_count=1 + len(self.members))
 
     @staticmethod
     def member_forms(post, editing):
@@ -55,7 +95,7 @@ class GuestForm(ContactForm):
 
     def clean(self):
         data = super().clean()
-        allowed = {"csrfmiddlewaretoken", *self.fields}
+        allowed = {"csrfmiddlewaretoken", *self.fields, *self.travel.fields}
         for member in self.members:
             allowed.update(field.html_name for field in member)
         if self.data.keys() - allowed or any(
@@ -171,11 +211,16 @@ def guest(request, event_id):
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
     contact = GuestForm(request.POST)
-    if contact.is_valid() and all(member.is_valid() for member in contact.members):
+    if (
+        contact.is_valid() and contact.travel.is_valid()
+        and all(member.is_valid() for member in contact.members)
+    ):
         with transaction.atomic():
             registration = Registration.objects.create(event=event)
             group = GuestRegistration.objects.create(
-                registration=registration, **contact.cleaned_data
+                registration=registration, **contact.cleaned_data,
+                travel=contact.travel.cleaned_data["travel"],
+                seats=contact.travel.cleaned_data.get(contact.travel.seat_field),
             )
             GroupMember.objects.bulk_create([
                 GroupMember(guest=group, **member.cleaned_data) for member in contact.members

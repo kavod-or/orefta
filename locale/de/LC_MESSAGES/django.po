@@ -263,6 +263,30 @@ msgstr "Person entfernen"
 msgid "Enter details for just one contact person."
 msgstr "Gib die Kontaktdaten nur für eine Person an."
 
+msgid "How will you travel?"
+msgstr "Wie reist du an?"
+
+msgid "I will travel independently"
+msgstr "Ich reise selbstständig an"
+
+msgid "I can offer a ride"
+msgstr "Ich biete eine Mitfahrgelegenheit an"
+
+msgid "I need a ride"
+msgstr "Ich suche eine Mitfahrgelegenheit"
+
+msgid "How many seats are free in addition to your own group?"
+msgstr "Wie viele Plätze sind zusätzlich zu deiner eigenen Gruppe frei?"
+
+msgid "How many people need a seat?"
+msgstr "Wie viele Personen brauchen einen Platz?"
+
+msgid "Enter the number of seats."
+msgstr "Gib die Anzahl der Plätze an."
+
+msgid "You cannot request more seats than there are people in your group."
+msgstr "Du kannst höchstens so viele Plätze anfragen, wie Personen in deiner Gruppe sind."
+
 msgid "Address"
 msgstr "Adresse"
 
