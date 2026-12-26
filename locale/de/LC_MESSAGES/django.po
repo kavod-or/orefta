@@ -248,6 +248,21 @@ msgstr "Gäste einladen"
 msgid "Register as a guest"
 msgstr "Als Gast anmelden"
 
+msgid "Contact person"
+msgstr "Kontaktperson"
+
+msgid "Person %(number)s"
+msgstr "Person %(number)s"
+
+msgid "Add person"
+msgstr "Person hinzufügen"
+
+msgid "Remove person"
+msgstr "Person entfernen"
+
+msgid "Enter details for just one contact person."
+msgstr "Gib die Kontaktdaten nur für eine Person an."
+
 msgid "Address"
 msgstr "Adresse"
 

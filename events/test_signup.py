@@ -4,7 +4,9 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import CompletedDeadline, EventPhase, GuestRegistration, HostRegistration, Registration
+from .models import (
+    CompletedDeadline, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration,
+)
 from .test_worker import create_event
 
 
@@ -171,3 +173,81 @@ class SignupTests(TestCase):
                     if name != field:
                         self.assertContains(response, f'value="{entered}"')
                 self.assertFalse(Registration.objects.exists())
+
+    def group_data(self):
+        return {
+            "first_name": "Lea", "last_name": "Weber",
+            "email": "lea@example.org", "mobile": "0157 00000000",
+            "member-0-first_name": "Amir", "member-0-last_name": "Kaya",
+            "member-1-first_name": "Mia", "member-1-last_name": "Weber",
+        }
+
+    def test_guest_can_add_and_remove_people_before_saving(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        self.assertContains(self.client.get(url), "Person hinzufügen")
+        response = self.client.post(url, {"first_name": "Lea", "add": ""})
+        self.assertContains(response, "Kontaktperson")
+        self.assertContains(response, "Person 2")
+        self.assertContains(response, 'name="member-0-first_name"')
+        self.assertContains(response, 'value="Lea"')
+        self.assertNotContains(response, "errorlist")
+
+        response = self.client.post(url, {**self.group_data(), "remove": "0"})
+        self.assertNotContains(response, "Amir")
+        self.assertContains(response, 'value="Mia"')
+        self.assertContains(response, 'name="member-0-first_name"')
+        self.assertNotContains(response, "Person 3")
+        self.assertFalse(Registration.objects.exists())
+
+    def test_three_guests_share_one_registration_and_one_contact(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        response = self.client.post(url, self.group_data())
+        self.assertContains(response, "Deine Anmeldung wurde gespeichert.")
+        guest = GuestRegistration.objects.get()
+        self.assertEqual(guest.registration.event, self.event)
+        self.assertEqual(Registration.objects.count(), 1)
+        self.assertEqual(guest.guest_count, 3)
+        self.assertEqual(guest.first_name, "Lea")
+        self.assertEqual(guest.email, "lea@example.org")
+        self.assertEqual(guest.mobile, "0157 00000000")
+        self.assertCountEqual(
+            guest.members.values_list("first_name", "last_name"),
+            [("Amir", "Kaya"), ("Mia", "Weber")],
+        )
+
+    def test_incomplete_member_names_preserve_the_group_without_saving(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        for field in ("member-0-first_name", "member-1-last_name"):
+            with self.subTest(field=field):
+                data = self.group_data()
+                del data[field]
+                response = self.client.post(url, data)
+                self.assertContains(response, 'aria-invalid="true"')
+                self.assertContains(response, "Person 3")
+                self.assertContains(response, 'value="lea@example.org"')
+                self.assertFalse(Registration.objects.exists())
+        response = self.client.post(url, {
+            **self.group_data(), "member-0-first_name": " ", "member-0-last_name": "",
+        })
+        self.assertContains(response, 'aria-invalid="true"', count=2)
+        self.assertFalse(Registration.objects.exists())
+
+    def test_multiple_contacts_are_rejected(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        for extra in (
+            {"email": ["lea@example.org", "amir@example.org"]},
+            {"mobile": ["0157 00000000", "0157 11111111"]},
+            {"member-0-email": "amir@example.org", "member-0-mobile": "0157 11111111"},
+        ):
+            with self.subTest(extra=extra):
+                response = self.client.post(url, {**self.group_data(), **extra})
+                self.assertContains(response, "Gib die Kontaktdaten nur für eine Person an.")
+                self.assertFalse(Registration.objects.exists())
+
+    def test_member_save_failure_rolls_back_the_whole_registration(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        with patch.object(GroupMember.objects, "bulk_create", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                self.client.post(url, self.group_data())
+        self.assertFalse(Registration.objects.exists())
+        self.assertFalse(GuestRegistration.objects.exists())

@@ -8,16 +8,61 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .models import Event, EventPhase, GuestRegistration, HostRegistration, Registration
+from .models import (
+    Event, EventPhase, GroupMember, GuestRegistration, HostRegistration, Registration,
+)
 
 
-class ContactForm(forms.Form):
+class NameForm(forms.Form):
     first_name = forms.CharField(label=_("First name"))
     last_name = forms.CharField(label=_("Last name"))
+
+
+class ContactForm(NameForm):
     email = forms.EmailField(label=_("Email address"), max_length=254)
     mobile = forms.CharField(
         label=_("Mobile number"), widget=forms.TextInput(attrs={"type": "tel"})
     )
+
+
+class GuestForm(ContactForm):
+    def __init__(self, post):
+        editing = "add" in post or "remove" in post
+        super().__init__(None if editing or not post else post, initial=post)
+        self.members = self.member_forms(post, editing)
+
+    @staticmethod
+    def member_forms(post, editing):
+        prefixes = dict.fromkeys(
+            key.rsplit("-", 1)[0] for key in post if key.startswith("member-")
+        )
+        members = [NameForm(post, prefix=prefix) for prefix in prefixes]
+        if not editing:
+            return members
+
+        # Redisplay the entered names without validating unfinished rows.
+        names = [
+            {field.name: field.value() for field in member}
+            for index, member in enumerate(members)
+            if str(index) != post.get("remove")
+        ]
+        if "add" in post:
+            names.append({})
+        return [
+            NameForm(initial=name, prefix=f"member-{index}")
+            for index, name in enumerate(names)
+        ]
+
+    def clean(self):
+        data = super().clean()
+        allowed = {"csrfmiddlewaretoken", *self.fields}
+        for member in self.members:
+            allowed.update(field.html_name for field in member)
+        if self.data.keys() - allowed or any(
+            len(values) > 1 for _, values in self.data.lists()
+        ):
+            raise forms.ValidationError(_("Enter details for just one contact person."))
+        return data
 
 
 class VenueForm(forms.Form):
@@ -125,11 +170,16 @@ def guest(request, event_id):
     event = get_object_or_404(Event, public_id=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
-    contact = ContactForm(request.POST if request.method == "POST" else None)
-    if contact.is_valid():
+    contact = GuestForm(request.POST)
+    if contact.is_valid() and all(member.is_valid() for member in contact.members):
         with transaction.atomic():
             registration = Registration.objects.create(event=event)
-            GuestRegistration.objects.create(registration=registration, **contact.cleaned_data)
+            group = GuestRegistration.objects.create(
+                registration=registration, **contact.cleaned_data
+            )
+            GroupMember.objects.bulk_create([
+                GroupMember(guest=group, **member.cleaned_data) for member in contact.members
+            ])
         return render(request, "registration/saved.html", {"event": event})
 
     return render(request, "registration/form.html", {

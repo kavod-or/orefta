@@ -169,7 +169,13 @@ class ContactDetails(models.Model):
 class GuestRegistration(ContactDetails):
     @property
     def guest_count(self):
-        return 1
+        return 1 + self.members.count()
+
+
+class GroupMember(models.Model):
+    guest = models.ForeignKey(GuestRegistration, on_delete=models.CASCADE, related_name="members")
+    first_name = models.TextField()
+    last_name = models.TextField()
 
 
 class HostRegistration(ContactDetails):

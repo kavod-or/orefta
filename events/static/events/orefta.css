@@ -142,6 +142,21 @@ fieldset {
   margin-bottom: 1rem;
 }
 
+legend {
+  padding: 0;
+  margin-bottom: 1rem;
+  font-size: 1.25rem;
+  font-weight: bold;
+}
+
+.member {
+  margin-top: 1.5rem;
+}
+
+.add-person {
+  margin-bottom: 1rem;
+}
+
 .field label {
   display: block;
   margin-bottom: 0.3125rem;
