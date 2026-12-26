@@ -248,9 +248,6 @@ msgstr "Gäste einladen"
 msgid "Register as a guest"
 msgstr "Als Gast anmelden"
 
-msgid "Registration is not yet available."
-msgstr "Die Anmeldung ist noch nicht möglich."
-
 msgid "Address"
 msgstr "Adresse"
 

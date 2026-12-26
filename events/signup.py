@@ -8,7 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .models import Event, EventPhase, HostRegistration, Registration
+from .models import Event, EventPhase, GuestRegistration, HostRegistration, Registration
 
 
 class ContactForm(forms.Form):
@@ -105,7 +105,7 @@ def host(request, event_id):
         venue.initial = {key: request.POST.get(key) for key in venue.fields}
     if venue.is_valid():
         save_host(event, contact, venue)
-        return render(request, "registration/host_saved.html", {"event": event})
+        return render(request, "registration/saved.html", {"event": event})
 
     return render(request, "registration/form.html", {
         "event": event,
@@ -119,15 +119,23 @@ def host(request, event_id):
 
 
 @never_cache
-@require_GET
+@require_http_methods(["GET", "POST"])
+@sensitive_post_parameters()
 def guest(request, event_id):
     event = get_object_or_404(Event, public_id=event_id)
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
+    contact = ContactForm(request.POST if request.method == "POST" else None)
+    if contact.is_valid():
+        with transaction.atomic():
+            registration = Registration.objects.create(event=event)
+            GuestRegistration.objects.create(registration=registration, **contact.cleaned_data)
+        return render(request, "registration/saved.html", {"event": event})
+
     return render(request, "registration/form.html", {
         "event": event,
         "heading": _("Register as a guest"),
-        "form": ContactForm(),
-        "steps": range(3),
+        "form": contact,
         "step": 1,
+        "submit_label": _("Save registration"),
     })

@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import CompletedDeadline, EventPhase, HostRegistration, Registration
+from .models import CompletedDeadline, EventPhase, GuestRegistration, HostRegistration, Registration
 from .test_worker import create_event
 
 
@@ -133,3 +133,41 @@ class SignupTests(TestCase):
                 self.assertFalse(Registration.objects.exists())
         self.client.post(url, data)
         self.assertEqual(HostRegistration.objects.get().capacity, 100000000000000000000)
+
+    def test_individual_guest_registration_counts_as_one_person(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        form = self.client.get(url)
+        self.assertContains(form, "Anmeldung speichern")
+        self.assertNotContains(form, "disabled")
+        data = {
+            "first_name": "Lea", "last_name": "Weber",
+            "email": "lea@example.org", "mobile": "0157 00000000",
+        }
+        response = self.client.post(url, data)
+        self.assertContains(response, "Deine Anmeldung wurde gespeichert.")
+        guest = GuestRegistration.objects.get()
+        self.assertEqual(guest.registration.event, self.event)
+        self.assertEqual(guest.guest_count, 1)
+        self.assertEqual(Registration.objects.count(), 1)
+        self.assertFalse(HostRegistration.objects.exists())
+        for field, value in data.items():
+            self.assertEqual(getattr(guest, field), value)
+
+    def test_invalid_guest_data_preserves_input_without_creating_a_registration(self):
+        url = reverse("guest_signup", args=[self.event.public_id])
+        data = {
+            "first_name": "Lea", "last_name": "Weber",
+            "email": "lea@example.org", "mobile": "0157 00000000",
+        }
+        for field, value in (
+            ("first_name", " "), ("last_name", ""), ("email", ""),
+            ("email", "lea@"), ("mobile", ""),
+        ):
+            with self.subTest(field=field, value=value):
+                response = self.client.post(url, {**data, field: value})
+                self.assertIn(field, response.context["form"].errors)
+                self.assertContains(response, 'aria-invalid="true"')
+                for name, entered in data.items():
+                    if name != field:
+                        self.assertContains(response, f'value="{entered}"')
+                self.assertFalse(Registration.objects.exists())

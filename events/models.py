@@ -155,12 +155,24 @@ class CapacityField(models.Field):
         return int(value) if value is not None else None
 
 
-class HostRegistration(models.Model):
+class ContactDetails(models.Model):
     registration = models.OneToOneField(Registration, on_delete=models.CASCADE)
     first_name = models.TextField()
     last_name = models.TextField()
     email = models.EmailField()
     mobile = models.TextField()
+
+    class Meta:
+        abstract = True
+
+
+class GuestRegistration(ContactDetails):
+    @property
+    def guest_count(self):
+        return 1
+
+
+class HostRegistration(ContactDetails):
     address = models.TextField()
     capacity = CapacityField(validators=[MinValueValidator(1)])
 
