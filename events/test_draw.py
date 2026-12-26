@@ -68,3 +68,28 @@ class RideAssignmentTests(TestCase):
         )
         self.assertEqual(result.venues, {1: 10, 2: 10})
         self.assertEqual(result.rides, {1: 2})
+
+    def test_driver_with_two_seats_takes_two_of_three_individuals(self):
+        result = draw(
+            {1: 1, 2: 1, 3: 1, 4: 1}, {10: 4},
+            offered_seats={1: 2}, requested_seats={2: 1, 3: 1, 4: 1},
+        )
+        self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10, 4: 10})
+        self.assertEqual(len(result.rides), 2)
+        self.assertEqual(set(result.rides.values()), {1})
+
+    def test_shared_car_counts_requested_seats_across_groups(self):
+        result = draw(
+            {1: 1, 2: 4, 3: 1, 4: 2}, {10: 8},
+            offered_seats={1: 3}, requested_seats={2: 2, 3: 1, 4: 2},
+        )
+        self.assertIn(3, result.rides)
+        self.assertEqual(len(result.rides), 2)
+        self.assertEqual(set(result.rides.values()), {1})
+
+    def test_each_driver_has_a_separate_seat_limit(self):
+        result = draw(
+            {1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1}, {10: 6},
+            offered_seats={1: 1, 2: 2}, requested_seats={3: 1, 4: 1, 5: 1, 6: 1},
+        )
+        self.assertCountEqual(result.rides.values(), [1, 2, 2])

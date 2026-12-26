@@ -43,6 +43,7 @@ def draw(
         model.add(guests <= min(capacity, total_guests))
 
     rides = {}
+    seats_by_driver = {driver: [] for driver in offered_seats}
     for passenger, needed in requested_seats.items():
         choices = []
         for driver, available in offered_seats.items():
@@ -51,6 +52,7 @@ def draw(
             ride = model.new_bool_var(f"ride_{passenger}_{driver}")
             rides[passenger, driver] = ride
             choices.append(ride)
+            seats_by_driver[driver].append(needed * ride)
 
             # A selected driver must follow the passenger group's host assignment.
             for host in host_capacities:
@@ -59,6 +61,9 @@ def draw(
         # A group has at most one host, so this also limits it to one car.
         venues = sum(assigned[passenger, host] for host in host_capacities)
         model.add(sum(choices) <= venues)
+
+    for driver, available in offered_seats.items():
+        model.add(sum(seats_by_driver[driver]) <= available)
 
     solver = cp_model.CpSolver()
     guest_count = sum(
