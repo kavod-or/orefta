@@ -24,7 +24,18 @@
           <strong>{% translate "Group members" %}</strong>
           <ul>
             {% for member in members %}
-              <li>{{ member.first_name }} {{ member.last_name }}</li>
+              <li>
+                {{ member.first_name }} {{ member.last_name }}
+                {% if can_remove_member %}
+                  <form method="post" action="{% url 'cancel_member' %}">
+                    {% csrf_token %}
+                    <button class="back" type="submit" name="member" value="{{ member.pk }}"
+                            aria-label="{% blocktranslate with first_name=member.first_name last_name=member.last_name %}Remove {{ first_name }} {{ last_name }} from the group{% endblocktranslate %}">
+                      {% translate "Cancel participation" %}
+                    </button>
+                  </form>
+                {% endif %}
+              </li>
             {% endfor %}
           </ul>
         {% endif %}

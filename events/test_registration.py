@@ -279,7 +279,9 @@ class CancellationTests(RegistrationTestCase):
         self.assertContains(self.client.get(self.summary), "Anmeldung absagen")
         page = self.client.get(self.cancel, secure=True)
         self.assertContains(page, "Möchtest du als Gast absagen?")
-        self.assertContains(page, f'href="{self.summary}">Anmeldung behalten')
+        self.assertContains(
+            page, f'<a class="back" href="{self.summary}">Anmeldung behalten</a>', html=True
+        )
         self.assertEqual(self.client.post(self.cancel, {}).status_code, 403)
         self.assertContains(self.client.get(self.summary), "Anmeldung bearbeiten")
         self.assertEqual(
@@ -404,3 +406,107 @@ class CancellationTests(RegistrationTestCase):
         self.assertCountEqual(
             Registration.objects.eligible_for_draw(self.event), [self.registration, other]
         )
+
+
+class MemberCancellationTests(RegistrationTestCase):
+    def setUp(self):
+        super().setUp()
+        self.cancel = reverse("cancel_member")
+        self.group = self.guest()
+        self.first = self.group.members.create(first_name="Ada", last_name="Klein")
+        self.second = self.group.members.create(first_name="Tom", last_name="Meyer")
+        self.third = self.group.members.create(first_name="Mia", last_name="Schulz")
+
+    def confirmation(self, member):
+        page = self.client.post(self.cancel, {"member": member.pk}, secure=True)
+        self.assertContains(page, "Absage bestätigen")
+        self.assertContains(page, 'name="csrfmiddlewaretoken"')
+        self.assertIn("no-store", page["Cache-Control"])
+        return {"member": member.pk, "confirm": page.context["confirmation"]}
+
+    def test_only_confirmed_member_leaves_and_three_remain_eligible(self):
+        summary = self.client.get(self.summary, secure=True)
+        self.assertContains(summary, 'name="member"', count=3)
+        self.assertContains(summary, "Tom Meyer aus der Gruppe abmelden")
+        page = self.client.post(self.cancel, {"member": self.second.pk}, secure=True)
+        self.assertContains(page, "Möchtest du Tom Meyer aus der Gruppe abmelden?")
+        self.assertContains(page, "Die übrigen Gruppenmitglieder bleiben angemeldet.")
+        self.assertContains(page, f'href="{self.summary}"')
+        self.assertEqual(self.group.guest_count, 4)
+        self.assertRedirects(self.client.post(self.cancel, {
+            "member": self.second.pk, "confirm": page.context["confirmation"],
+        }, secure=True), self.summary, fetch_redirect_response=False)
+        self.assertEqual(self.group.guest_count, 3)
+        self.assertCountEqual(self.group.members.all(), [self.first, self.third])
+        self.assertEqual(
+            list(Registration.objects.eligible_for_draw(self.event)), [self.registration]
+        )
+        self.assertFalse(EmailJob.objects.exists())
+        summary = self.client.get(self.summary, secure=True)
+        self.assertContains(summary, "Die Person wurde abgemeldet.")
+        self.assertNotContains(summary, "Tom Meyer")
+        for name in ("Lea Weber", "Ada Klein", "Mia Schulz"):
+            self.assertContains(summary, name)
+
+    def test_confirmation_is_bound_to_one_member_even_with_identical_names(self):
+        self.second.first_name = self.first.first_name
+        self.second.last_name = self.first.last_name
+        self.second.save()
+        data = self.confirmation(self.second)
+        response = self.client.post(self.cancel, {**data, "member": self.first.pk})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.group.guest_count, 4)
+        self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+        self.assertCountEqual(self.group.members.all(), [self.first, self.third])
+
+    def test_cannot_select_another_group_member_or_the_contact(self):
+        other = Registration.objects.create(event=self.event, email="other@example.org")
+        guest = GuestRegistration.objects.create(
+            registration=other, travel=Travel.INDEPENDENT, **self.contact
+        )
+        member = guest.members.create(first_name="Ben", last_name="Meyer")
+        for selection in (member.pk, "contact", "", "invalid"):
+            response = self.client.post(self.cancel, {"member": selection})
+            self.assertNotContains(response, "Ben Meyer", status_code=403)
+        self.assertEqual(self.group.guest_count, 4)
+        self.assertEqual(guest.guest_count, 2)
+
+    def test_confirmation_cannot_be_used_after_the_deadline_or_revocation(self):
+        data = self.confirmation(self.first)
+        original = self.clock.return_value
+        self.clock.return_value = self.event.registration_deadline
+        self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+        self.assertNotContains(self.client.get(self.summary), 'name="member"')
+        self.clock.return_value = original
+        revoke_link(self.registration.personallink)
+        self.assertEqual(self.client.post(self.cancel, data).status_code, 403)
+        self.assertEqual(self.group.guest_count, 4)
+
+    def test_ride_details_cannot_be_bypassed_by_an_older_confirmation(self):
+        data = self.confirmation(self.second)
+        for travel, seats in ((Travel.REQUEST, 4), (Travel.OFFER, 2)):
+            self.group.travel = travel
+            self.group.seats = seats
+            self.group.save()
+            self.assertNotContains(self.client.get(self.summary), 'name="member"')
+            self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+            self.group.refresh_from_db()
+            self.assertEqual(self.group.guest_count, 4)
+            self.assertEqual(self.group.seats, seats)
+
+    def test_changed_name_requires_a_new_confirmation(self):
+        data = self.confirmation(self.first)
+        self.first.first_name = "Anne"
+        self.first.save(update_fields=["first_name"])
+        self.assertEqual(self.client.post(self.cancel, data).status_code, 403)
+        self.assertEqual(self.group.guest_count, 4)
+
+    def test_removing_the_last_member_preserves_the_contact(self):
+        self.group.members.exclude(pk=self.first.pk).delete()
+        data = self.confirmation(self.first)
+        self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+        self.assertEqual(self.group.guest_count, 1)
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        summary = self.client.get(self.summary)
+        self.assertContains(summary, "Lea Weber")
+        self.assertNotContains(summary, "Person abmelden")

@@ -1,24 +1,34 @@
 {% extends "base.html" %}
 {% load i18n %}
 
-{% block title %}{% translate "Cancel registration" %} · Orefta{% endblock %}
+{% block title %}{{ heading }} · Orefta{% endblock %}
 
 {% block content %}
-  <h1>{% translate "Cancel registration" %}</h1>
+  <h1>{{ heading }}</h1>
   <p>{{ event.title }}</p>
-  {% if host %}
+  {% if member %}
+    <p>{% blocktranslate with first_name=member.first_name last_name=member.last_name %}Do you want to remove {{ first_name }} {{ last_name }} from the group?{% endblocktranslate %}</p>
+    <p>{% translate "The rest of the group stays registered." %}</p>
+  {% elif host %}
     <p>{% translate "Do you want to cancel your registration as a host? The organizer will be notified." %}</p>
   {% elif group %}
     <p>{% translate "Do you want to cancel the registration for the entire group?" %}</p>
   {% else %}
     <p>{% translate "Do you want to cancel your registration as a guest?" %}</p>
   {% endif %}
-  <p>{% translate "You cannot undo this cancellation." %}</p>
+  {% if not member %}
+    <p>{% translate "You cannot undo this cancellation." %}</p>
+  {% endif %}
   <form method="post">
     {% csrf_token %}
+    {% if member %}<input type="hidden" name="member" value="{{ member.pk }}">{% endif %}
     <button class="button" type="submit" name="confirm" value="{{ confirmation }}">
       {% translate "Confirm cancellation" %}
     </button>
   </form>
-  <p><a class="back" href="{% url 'registration' %}">{% translate "Keep registration" %}</a></p>
+  <p>
+    <a class="back" href="{% url 'registration' %}">
+      {% if member %}{% translate "Back" %}{% else %}{% translate "Keep registration" %}{% endif %}
+    </a>
+  </p>
 {% endblock %}
