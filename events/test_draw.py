@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from .draw import assign_venues
+from .draw import assign_venues, draw
 
 
 class VenueAssignmentTests(TestCase):
@@ -20,3 +20,51 @@ class VenueAssignmentTests(TestCase):
     def test_empty_inputs(self):
         self.assertEqual(assign_venues({}, {10: 2}), {})
         self.assertEqual(assign_venues({1: 2}, {}), {})
+
+
+class RideAssignmentTests(TestCase):
+    def test_three_passengers_cannot_split_between_two_cars(self):
+        result = draw(
+            {1: 3, 2: 1, 3: 1}, {10: 5},
+            offered_seats={2: 2, 3: 2}, requested_seats={1: 3},
+        )
+        self.assertEqual(result.venues, {1: 10, 2: 10, 3: 10})
+        self.assertEqual(result.rides, {})
+
+    def test_request_uses_one_car_with_enough_seats_at_the_same_host(self):
+        result = draw(
+            {1: 3, 2: 1, 3: 1}, {10: 4, 20: 1},
+            offered_seats={2: 2, 3: 3}, requested_seats={1: 3},
+        )
+        self.assertEqual(result.rides, {1: 3})
+        self.assertEqual(result.venues, {1: 10, 2: 20, 3: 10})
+
+    def test_two_suitable_drivers_serve_the_request_only_once(self):
+        result = draw(
+            {1: 2, 2: 1, 3: 1}, {10: 4},
+            offered_seats={2: 2, 3: 2}, requested_seats={1: 2},
+        )
+        self.assertIn(result.rides[1], {2, 3})
+
+    def test_driver_and_passenger_at_different_hosts_cannot_share_a_ride(self):
+        result = draw(
+            {1: 1, 2: 1}, {10: 1, 20: 1},
+            offered_seats={2: 1}, requested_seats={1: 1},
+        )
+        self.assertEqual(len(result.venues), 2)
+        self.assertEqual(result.rides, {})
+
+    def test_groups_without_a_venue_cannot_share_a_ride(self):
+        result = draw(
+            {1: 1, 2: 1}, {},
+            offered_seats={2: 1}, requested_seats={1: 1},
+        )
+        self.assertEqual(result.rides, {})
+
+    def test_only_requested_seats_count_for_a_partial_group_request(self):
+        result = draw(
+            {1: 3, 2: 1}, {10: 4},
+            offered_seats={2: 1}, requested_seats={1: 1},
+        )
+        self.assertEqual(result.venues, {1: 10, 2: 10})
+        self.assertEqual(result.rides, {1: 2})
