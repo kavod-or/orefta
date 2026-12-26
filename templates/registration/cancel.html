@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}{% translate "Cancel registration" %} · Orefta{% endblock %}
+
+{% block content %}
+  <h1>{% translate "Cancel registration" %}</h1>
+  <p>{{ event.title }}</p>
+  {% if host %}
+    <p>{% translate "Do you want to cancel your registration as a host? The organizer will be notified." %}</p>
+  {% elif group %}
+    <p>{% translate "Do you want to cancel the registration for the entire group?" %}</p>
+  {% else %}
+    <p>{% translate "Do you want to cancel your registration as a guest?" %}</p>
+  {% endif %}
+  <p>{% translate "You cannot undo this cancellation." %}</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="button" type="submit" name="confirm" value="{{ confirmation }}">
+      {% translate "Confirm cancellation" %}
+    </button>
+  </form>
+  <p><a class="back" href="{% url 'registration' %}">{% translate "Keep registration" %}</a></p>
+{% endblock %}

@@ -1,9 +1,12 @@
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from django.core import mail
+from django.core.management import call_command
 from django.db import DatabaseError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from .models import (
@@ -15,7 +18,7 @@ from .signup import GuestForm
 from .test_worker import create_event
 
 
-class RegistrationEditTests(TestCase):
+class RegistrationTestCase(TestCase):
     def setUp(self):
         self.event = create_event()
         self.clock = self.enterContext(patch("django.utils.timezone.now"))
@@ -24,17 +27,22 @@ class RegistrationEditTests(TestCase):
         self.contact = {"first_name": "Lea", "last_name": "Weber", "mobile": "01570000000"}
         self.summary = reverse("registration")
         self.edit = reverse("edit_registration")
-        self.open_link(self.registration)
+        self.token = self.issue_token(self.registration)
+        self.open_link(self.token)
 
-    def open_link(self, registration):
-        url = issue_personal_link(registration, "https://example.org")
-        return self.client.post("/access/", {"token": urlsplit(url).fragment}, secure=True)
+    def issue_token(self, registration):
+        return urlsplit(issue_personal_link(registration, "https://example.org")).fragment
+
+    def open_link(self, token):
+        return self.client.post("/access/", {"token": token}, secure=True)
 
     def guest(self):
         return GuestRegistration.objects.create(
             registration=self.registration, travel=Travel.INDEPENDENT, **self.contact
         )
 
+
+class RegistrationEditTests(RegistrationTestCase):
     def form_data(self):
         page = self.client.get(self.edit, secure=True)
         self.assertContains(page, 'name="form_key"')
@@ -197,7 +205,7 @@ class RegistrationEditTests(TestCase):
         guest = GuestRegistration.objects.create(
             registration=other, travel=Travel.INDEPENDENT, **{**self.contact, "first_name": "Ada"}
         )
-        switch = self.open_link(other)
+        switch = self.open_link(self.issue_token(other))
         self.client.post("/access/", {
             "choice": "switch", "switch_id": switch.context["switch_id"],
         }, secure=True)
@@ -245,3 +253,154 @@ class RegistrationEditTests(TestCase):
     def test_registration_without_role_details_stays_read_only(self):
         self.assertNotContains(self.client.get(self.summary, secure=True), "Anmeldung bearbeiten")
         self.assertRedirects(self.client.get(self.edit, secure=True), self.summary)
+
+
+@override_settings(ADMIN_NOTIFICATION_EMAIL="organizer@example.org")
+class CancellationTests(RegistrationTestCase):
+    def setUp(self):
+        super().setUp()
+        self.cancel = reverse("cancel_registration")
+
+    def host(self):
+        return HostRegistration.objects.create(
+            registration=self.registration, address="Beispielstraße 1", capacity=4, **self.contact
+        )
+
+    def confirmation(self):
+        response = self.client.get(self.cancel, secure=True)
+        self.assertContains(response, "Absage bestätigen")
+        self.assertContains(response, "Anmeldung behalten")
+        self.assertContains(response, "Du kannst diese Absage nicht rückgängig machen.")
+        self.assertIn("no-store", response["Cache-Control"])
+        return {"confirm": response.context["confirmation"]}
+
+    def test_dismissing_confirmation_preserves_guest_eligibility(self):
+        self.guest()
+        self.assertContains(self.client.get(self.summary), "Anmeldung absagen")
+        page = self.client.get(self.cancel, secure=True)
+        self.assertContains(page, "Möchtest du als Gast absagen?")
+        self.assertContains(page, f'href="{self.summary}">Anmeldung behalten')
+        self.assertEqual(self.client.post(self.cancel, {}).status_code, 403)
+        self.assertContains(self.client.get(self.summary), "Anmeldung bearbeiten")
+        self.assertEqual(
+            list(Registration.objects.eligible_for_draw(self.event)), [self.registration]
+        )
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_confirmed_guest_cancellation_survives_repeat_signup_and_link_reopening(self):
+        guest = self.guest()
+        edit = self.client.get(self.edit, secure=True)
+        confirmation = self.confirmation()
+        self.assertRedirects(self.client.post(self.cancel, confirmation, secure=True), self.summary)
+        self.registration.refresh_from_db()
+        self.assertEqual(self.registration.cancelled_at, self.clock.return_value)
+        self.assertIsNotNone(self.registration.email_confirmed_at)
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())
+        self.assertRedirects(self.client.post(self.edit, {
+            **self.contact, "form_key": edit.context["form_key"],
+            "first_name": "Mia", "travel": "independent",
+        }, secure=True), self.summary)
+        guest.refresh_from_db()
+        self.assertEqual(guest.first_name, "Lea")
+
+        signup = reverse("host_signup", args=[self.event.public_id])
+        response = Client().post(signup, {
+            **self.contact, "email": " LEA@EXAMPLE.ORG ", "address": "Musterweg 1",
+            "capacity": "3", "finish": "",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(HostRegistration.objects.exists())
+        self.assertEqual(Registration.objects.count(), 1)
+        self.assertEqual(PersonalLink.objects.count(), 1)
+        self.assertFalse(EmailJob.objects.exists())
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())
+        self.open_link(self.token)
+        summary = self.client.get(self.summary, secure=True)
+        self.assertContains(summary, "Diese Anmeldung wurde abgesagt.")
+        self.assertNotContains(summary, "Anmeldung bearbeiten")
+        self.assertNotContains(summary, "Anmeldung absagen")
+
+    def test_whole_group_cancellation_only_excludes_that_registration(self):
+        guest = self.guest()
+        guest.members.create(first_name="Ada", last_name="Klein")
+        other = Registration.objects.create(
+            event=self.event, email="other@example.org", email_confirmed_at=self.clock.return_value,
+        )
+        self.assertContains(self.client.get(self.cancel), "für die gesamte Gruppe")
+        self.assertRedirects(self.client.post(self.cancel, self.confirmation()), self.summary)
+        self.assertEqual(guest.guest_count, 2)
+        self.assertEqual(list(Registration.objects.eligible_for_draw(self.event)), [other])
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_host_cancellation_queues_one_admin_email_for_the_next_worker_cycle(self):
+        self.host()
+        self.assertContains(self.client.get(self.cancel), "Möchtest du als Gastgeber absagen?")
+        data = self.confirmation()
+        for _ in range(2):
+            self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+        self.assertFalse(Registration.objects.eligible_for_draw(self.event).exists())
+        job = EmailJob.objects.get()
+        self.assertEqual(job.trigger, EmailJob.HOST_CANCELLATION)
+        self.assertEqual(job.registration, self.registration)
+        self.assertEqual(job.recipient, "organizer@example.org")
+        self.assertEqual(job.status, EmailJob.Status.PENDING)
+        self.assertFalse(mail.outbox)
+        self.event.title = "Weihnachten 2027"
+        self.event.save(update_fields=["title"])
+        for _ in range(2):
+            call_command("run_worker", stdout=StringIO())
+        message, = mail.outbox
+        self.assertEqual(message.to, ["organizer@example.org"])
+        self.assertEqual(message.subject, "Orefta – Gastgeberabsage für Weihnachten 2027")
+        self.assertIn("Lea Weber hat als Gastgeber abgesagt.", message.body)
+        self.assertNotIn("Beispielstraße", message.body)
+        job.refresh_from_db()
+        self.assertEqual(job.status, EmailJob.Status.SENT)
+        self.assertEqual(job.attempts, 1)
+
+    def test_failed_email_job_rolls_back_host_cancellation(self):
+        self.host()
+        data = self.confirmation()
+        with patch.object(EmailJob.objects, "create", side_effect=DatabaseError):
+            with self.assertRaises(DatabaseError):
+                self.client.post(self.cancel, data)
+        self.registration.refresh_from_db()
+        self.assertIsNone(self.registration.cancelled_at)
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_confirmation_at_cutoff_cannot_cancel_a_host(self):
+        self.host()
+        data = self.confirmation()
+        self.clock.return_value = self.event.registration_deadline
+        self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+        self.assertNotContains(self.client.get(self.summary), "Anmeldung absagen")
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.assertFalse(EmailJob.objects.exists())
+
+    def test_revocation_and_another_registration_block_cancellation(self):
+        self.guest()
+        data = self.confirmation()
+        other = Registration.objects.create(event=self.event, email="other@example.org")
+        self.assertEqual(Client().post(self.cancel, data).status_code, 403)
+        response = self.client.post(self.cancel, {**data, "registration_id": other.pk})
+        self.assertEqual(response.status_code, 403)
+        revoke_link(self.registration.personallink)
+        self.assertEqual(self.client.post(self.cancel, data).status_code, 403)
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+
+    def test_confirmation_cannot_be_reused_after_switching_registrations(self):
+        self.guest()
+        data = self.confirmation()
+        other = Registration.objects.create(event=self.event, email="other@example.org")
+        GuestRegistration.objects.create(
+            registration=other, travel=Travel.INDEPENDENT, **self.contact
+        )
+        switch = self.open_link(self.issue_token(other))
+        self.client.post("/access/", {
+            "choice": "switch", "switch_id": switch.context["switch_id"],
+        }, secure=True)
+        self.assertEqual(self.client.post(self.cancel, data).status_code, 403)
+        self.assertCountEqual(
+            Registration.objects.eligible_for_draw(self.event), [self.registration, other]
+        )

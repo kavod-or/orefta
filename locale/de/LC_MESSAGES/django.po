@@ -346,3 +346,36 @@ msgstr "Die Anmeldefrist ist abgelaufen."
 
 msgid "Check the group members and try again."
 msgstr "Prüfe die Gruppenmitglieder und versuche es erneut."
+
+msgid "Cancel registration"
+msgstr "Anmeldung absagen"
+
+msgid "Do you want to cancel your registration as a host? The organizer will be notified."
+msgstr "Möchtest du als Gastgeber absagen? Die Organisation wird benachrichtigt."
+
+msgid "Do you want to cancel the registration for the entire group?"
+msgstr "Möchtest du die Anmeldung für die gesamte Gruppe absagen?"
+
+msgid "Do you want to cancel your registration as a guest?"
+msgstr "Möchtest du als Gast absagen?"
+
+msgid "You cannot undo this cancellation."
+msgstr "Du kannst diese Absage nicht rückgängig machen."
+
+msgid "Confirm cancellation"
+msgstr "Absage bestätigen"
+
+msgid "Keep registration"
+msgstr "Anmeldung behalten"
+
+msgid "This registration has been cancelled."
+msgstr "Diese Anmeldung wurde abgesagt."
+
+msgid "Host cancellation"
+msgstr "Absage eines Gastgebers"
+
+msgid "Orefta – Host cancellation for %(title)s"
+msgstr "Orefta – Gastgeberabsage für %(title)s"
+
+msgid "%(name)s has cancelled their host registration."
+msgstr "%(name)s hat als Gastgeber abgesagt."

@@ -38,8 +38,11 @@
         {% endif %}
       {% endif %}
     </section>
-    {% if editable %}
+    {% if cancelled %}
+      <p role="status">{% translate "This registration has been cancelled." %}</p>
+    {% elif editable %}
       <a class="button" href="{% url 'edit_registration' %}">{% translate "Edit registration" %}</a>
+      <p><a class="back" href="{% url 'cancel_registration' %}">{% translate "Cancel registration" %}</a></p>
     {% else %}
       <p>{% translate "The registration deadline has passed." %}</p>
     {% endif %}

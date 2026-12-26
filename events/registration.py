@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.forms.models import model_to_dict
@@ -10,12 +11,11 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .access import COOKIE_NAME, invalid_link, participant_link
-from .models import Event, GroupMember, PersonalLink
+from .models import EmailJob, Event, GroupMember, PersonalLink, Registration
 from .signup import ContactForm, GuestForm, VenueForm, local_date
 
 
-def registration_details(link):
-    registration = link.registration
+def registration_details(registration):
     host = getattr(registration, "hostregistration", None)
     guest = getattr(registration, "guestregistration", None)
     if host and guest:
@@ -30,8 +30,9 @@ def registration_page(request):
     if not link:
         return invalid_link(request)
 
-    event = link.registration.event
-    host, guest = registration_details(link)
+    registration = link.registration
+    event = registration.event
+    host, guest = registration_details(registration)
     cutoff = event.registration_cutoff()
     return render(request, "registration.html", {
         "event": event,
@@ -40,21 +41,34 @@ def registration_page(request):
         "contact": host or guest,
         "members": guest.members.order_by("pk") if guest else [],
         "deadline": local_date(event, cutoff),
-        "editable": bool(host or guest) and timezone.now() < cutoff,
+        "cancelled": registration.cancelled_at is not None,
+        "editable": registration.is_open_for_changes(cutoff),
     })
+
+
+def lock_open_registration(link):
+    # Serialize with deadline completion and check the current link after waiting.
+    event = Event.objects.select_for_update().filter(pk=link.registration.event_id).first()
+    if not event:
+        return None
+    active = PersonalLink.objects.select_for_update().filter(
+        pk=link.pk, registration_id=link.registration_id, revoked_at__isnull=True,
+    ).exists()
+    if not active:
+        return None
+    registration = Registration.objects.select_for_update().filter(
+        pk=link.registration_id, event=event,
+    ).first()
+    if not registration:
+        return None
+    if not registration.is_open_for_changes(event.registration_cutoff()):
+        return None
+    return registration
 
 
 @transaction.atomic
 def save_changes(link, contact, form, venue):
-    # Serialize with deadline completion and check the current link after waiting.
-    event = Event.objects.select_for_update().filter(pk=link.registration.event_id).first()
-    if not event:
-        return False
-    active = PersonalLink.objects.select_for_update().filter(
-        pk=link.pk, registration_id=contact.registration_id, revoked_at__isnull=True,
-    ).exists()
-    cutoff = event.registration_cutoff()
-    if not active or timezone.now() >= min(cutoff, event.access_expires_at):
+    if not lock_open_registration(link):
         return False
 
     contact.first_name = form.cleaned_data["first_name"]
@@ -90,10 +104,11 @@ def edit_registration(request):
     link = participant_link(request)
     if not link:
         return invalid_link(request)
-    event = link.registration.event
-    host, guest = registration_details(link)
+    registration = link.registration
+    event = registration.event
+    host, guest = registration_details(registration)
     contact = host or guest
-    if not contact or timezone.now() >= event.registration_cutoff():
+    if not contact or not registration.is_open_for_changes():
         return redirect("registration")
 
     # A form opened before switching registrations must not edit the new one.
@@ -124,4 +139,53 @@ def edit_registration(request):
         "venue": venue,
         "form_key": form_key,
         "submit_label": _("Save changes"),
+    })
+
+
+@transaction.atomic
+def cancel(link):
+    registration = lock_open_registration(link)
+    if not registration:
+        return
+    host, guest = registration_details(registration)
+    if not (host or guest):
+        return
+
+    registration.cancelled_at = timezone.now()
+    registration.save(update_fields=["cancelled_at"])
+    if host:
+        EmailJob.objects.create(
+            event=registration.event,
+            registration=registration,
+            recipient=settings.ADMIN_NOTIFICATION_EMAIL,
+            trigger=EmailJob.HOST_CANCELLATION,
+        )
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@sensitive_post_parameters()
+def cancel_registration(request):
+    link = participant_link(request)
+    if not link:
+        return invalid_link(request)
+
+    registration = link.registration
+    host, guest = registration_details(registration)
+    if not (host or guest) or not registration.is_open_for_changes():
+        return redirect("registration")
+
+    # Bind the confirmation to this session and action, including after a registration switch.
+    confirmation = salted_hmac("registration.cancel", request.COOKIES[COOKIE_NAME]).hexdigest()
+    if request.method == "POST":
+        if not constant_time_compare(request.POST.get("confirm", ""), confirmation):
+            return invalid_link(request)
+        cancel(link)
+        return redirect("registration")
+
+    return render(request, "registration/cancel.html", {
+        "event": registration.event,
+        "host": host,
+        "group": guest and guest.guest_count > 1,
+        "confirmation": confirmation,
     })

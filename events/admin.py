@@ -116,6 +116,8 @@ class FailedEmailAdmin(admin.ModelAdmin):
     def reason_for_email(self, job):
         if job.trigger == EmailJob.PERSONAL_LINK:
             return _("Personal link")
+        if job.trigger == EmailJob.HOST_CANCELLATION:
+            return _("Host cancellation")
         if job.trigger == EventPhase.TASK_ALLOCATION:
             return _("Registration deadline")
         return job.trigger

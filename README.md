@@ -14,11 +14,14 @@ with os.fdopen(os.open(".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
     env.write(f"DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\n")
     key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
     env.write(f"LINK_DELIVERY_KEY={key}\n")
+    env.write("ADMIN_NOTIFICATION_EMAIL=admin@example.org\n")
     env.write(f"POSTGRES_PASSWORD={secrets.token_urlsafe(32)}\n")
 PY
 ```
 
 For an existing installation, add `LINK_DELIVERY_KEY` once to `.env` using the same key generation shown above. Keep this key separate from database backups and stable across restarts. Pending personal links require it for delivery.
+
+Set `ADMIN_NOTIFICATION_EMAIL` in `.env` to the address that receives host cancellation alerts. For local testing, use `admin@example.org` with the file backend. The worker sends queued alerts on its next cycle.
 
 See `.env.example` for the required variable names. Start the services, apply migrations and run checks.
 
@@ -48,7 +51,7 @@ docker compose exec web python manage.py run_worker
 docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:00
 ```
 
-The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker records transitions and processes queued registration-closed emails. The draw and automatic recipient selection are separate implementation steps.
+The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. The worker records transitions and processes queued emails, including host cancellation alerts. The draw and automatic recipient selection are separate implementation steps.
 
 ## Local admin access
 
