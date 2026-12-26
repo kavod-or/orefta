@@ -6,7 +6,7 @@ from django.utils.http import http_date
 from django.views.debug import SafeExceptionReporterFilter
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_http_methods
 
 from .personal_links import active_link, link_for_token
 
@@ -91,15 +91,9 @@ def access(request):
     return open_registration(session, link)
 
 
-@never_cache
-@require_GET
-def registration_page(request):
+def participant_link(request):
     # Only the verified session may select a registration.
-    if "registration_id" in request.GET:
-        return invalid_link(request)
-
+    if "registration_id" in request.GET or "registration_id" in request.POST:
+        return None
     session = SessionStore(session_key=request.COOKIES.get(COOKIE_NAME))
-    link = current_link(session)
-    if not link:
-        return invalid_link(request)
-    return render(request, "registration.html", {"event": link.registration.event})
+    return current_link(session)

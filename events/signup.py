@@ -1,6 +1,7 @@
 from django import forms
 from django.conf import settings
 from django.db import transaction
+from django.forms.models import model_to_dict
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -26,6 +27,14 @@ class ContactForm(NameForm):
         label=_("Mobile number"), widget=forms.TextInput(attrs={"type": "tel"})
     )
 
+    def __init__(self, data=None, *, contact=None, initial=None):
+        if contact is not None:
+            initial = initial.copy() if initial else model_to_dict(contact)
+            initial["email"] = contact.email
+        super().__init__(data, initial=initial)
+        if contact is not None:
+            self.fields["email"].disabled = True
+
 
 class TravelForm(forms.Form):
     travel = forms.ChoiceField(
@@ -41,14 +50,15 @@ class TravelForm(forms.Form):
         required=False, min_value=1, widget=forms.TextInput(attrs={"inputmode": "numeric"}),
     )
 
-    def __init__(self, post, *, editing, guest_count):
+    def __init__(self, post, *, editing, guest_count, guest=None):
         self.guest_count = guest_count
+        travel = guest.travel if guest is not None and not post else post.get("travel")
         self.seat_field = {
             Travel.OFFER: "offered_seats", Travel.REQUEST: "requested_seats",
-        }.get(post.get("travel"))
-        values = {"travel": post.get("travel")}
+        }.get(travel)
+        values = {"travel": travel}
         if self.seat_field:
-            values[self.seat_field] = post.get(self.seat_field)
+            values[self.seat_field] = post.get(self.seat_field) if post else guest.seats
         super().__init__(None if editing or not post else values, initial=values)
         for name in ("offered_seats", "requested_seats"):
             field = self.fields[name]
@@ -67,14 +77,21 @@ class TravelForm(forms.Form):
 
 
 class GuestForm(ContactForm):
-    def __init__(self, post):
+    def __init__(self, post, *, guest=None):
         editing = "add" in post or "remove" in post
-        super().__init__(None if editing or not post else post, initial=post)
+        super().__init__(None if editing or not post else post, initial=post, contact=guest)
+        self.existing_members = list(guest.members.order_by("pk")) if guest else []
         self.members = self.member_forms(post, editing)
-        self.travel = TravelForm(post, editing=editing, guest_count=1 + len(self.members))
+        self.travel = TravelForm(
+            post, editing=editing, guest_count=1 + len(self.members), guest=guest
+        )
 
-    @staticmethod
-    def member_forms(post, editing):
+    def member_forms(self, post, editing):
+        if not post:
+            return [
+                NameForm(initial=model_to_dict(member), prefix=f"member-{index}")
+                for index, member in enumerate(self.existing_members)
+            ]
         prefixes = dict.fromkeys(
             key.rsplit("-", 1)[0] for key in post if key.startswith("member-")
         )
@@ -95,8 +112,18 @@ class GuestForm(ContactForm):
             for index, name in enumerate(names)
         ]
 
+    def is_valid(self):
+        return (
+            super().is_valid() and self.travel.is_valid()
+            and all(member.is_valid() for member in self.members)
+        )
+
     def clean(self):
         data = super().clean()
+        # Every saved member must still have a row. Removal needs its own confirmation.
+        saved_prefixes = [f"member-{index}" for index in range(len(self.existing_members))]
+        if [row.prefix for row in self.members[:len(saved_prefixes)]] != saved_prefixes:
+            raise forms.ValidationError(_("Check the group members and try again."))
         allowed = {"csrfmiddlewaretoken", *self.fields, *self.travel.fields}
         for member in self.members:
             allowed.update(field.html_name for field in member)
@@ -246,10 +273,7 @@ def guest(request, event_id):
     if timezone.now() >= event.registration_cutoff():
         return render(request, "home.html", {"closed": True})
     contact = GuestForm(request.POST)
-    if (
-        contact.is_valid() and contact.travel.is_valid()
-        and all(member.is_valid() for member in contact.members)
-    ):
+    if contact.is_valid():
         return confirmation(request, save_registration(event, contact))
 
     return render(request, "registration/form.html", {

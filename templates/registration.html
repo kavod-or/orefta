@@ -1,16 +1,47 @@
+{% extends "base.html" %}
 {% load i18n %}
-{% get_current_language as LANGUAGE_CODE %}
-<!doctype html>
-<html lang="{{ LANGUAGE_CODE }}">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Orefta – {% translate "Your registration" %}</title>
-  </head>
-  <body>
-    <main>
-      <h1>{% translate "Your registration" %}</h1>
-      <p>{{ event.title }}</p>
-    </main>
-  </body>
-</html>
+
+{% block title %}{% translate "Your registration" %} · Orefta{% endblock %}
+
+{% block content %}
+  <h1>{% translate "Your registration" %}</h1>
+  <p>{{ event.title }}</p>
+  {% for message in messages %}
+    <p role="status">{{ message }}</p>
+  {% endfor %}
+  {% if contact %}
+    <p>{% translate "Registration deadline" %} – {{ deadline }}</p>
+    <section class="choice">
+      <h2>{% if host %}{% translate "Host" %}{% else %}{% translate "Guest" %}{% endif %}</h2>
+      {% if members %}<strong>{% translate "Contact person" %}</strong>{% endif %}
+      <p>{{ contact.first_name }} {{ contact.last_name }}<br>{{ contact.email }}<br>{{ contact.mobile }}</p>
+      {% if host %}
+        <strong>{% translate "Address" %}</strong>
+        <p>{{ host.address|linebreaksbr }}</p>
+        <p>{% translate "Additional guests" %} – {{ host.capacity }}</p>
+      {% else %}
+        {% if members %}
+          <strong>{% translate "Group members" %}</strong>
+          <ul>
+            {% for member in members %}
+              <li>{{ member.first_name }} {{ member.last_name }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if guest.travel %}
+          <p>{{ guest.get_travel_display }}</p>
+          {% if guest.travel == "offer" %}
+            <p>{% translate "Available seats" %} – {{ guest.seats }}</p>
+          {% elif guest.travel == "request" %}
+            <p>{% translate "Requested seats" %} – {{ guest.seats }}</p>
+          {% endif %}
+        {% endif %}
+      {% endif %}
+    </section>
+    {% if editable %}
+      <a class="button" href="{% url 'edit_registration' %}">{% translate "Edit registration" %}</a>
+    {% else %}
+      <p>{% translate "The registration deadline has passed." %}</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

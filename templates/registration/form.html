@@ -4,7 +4,9 @@
 {% block title %}{{ heading }} · Orefta{% endblock %}
 
 {% block navigation %}
-  {% if step == 2 %}
+  {% if form_key %}
+    <a href="{% url 'registration' %}">{% translate "Back" %}</a>
+  {% elif step == 2 %}
     <button class="back" type="submit" form="signup" name="back" formnovalidate>{% translate "Back" %}</button>
   {% else %}
     <a href="{% url 'event_landing' event.public_id %}">{% translate "Back" %}</a>
@@ -31,18 +33,26 @@
         <legend>{% translate "Contact person" %}</legend>
       {% endif %}
       {% csrf_token %}
+      {% if form_key %}
+        <input type="hidden" name="form_key" value="{{ form_key }}">
+      {% endif %}
       {% for field in previous_fields %}
         {{ field.as_hidden }}
       {% endfor %}
       {% include "registration/fields.html" %}
+      {% if venue %}
+        {% include "registration/fields.html" with form=venue %}
+      {% endif %}
       {% if form.members is not None %}
         {% for member in form.members %}
           <fieldset class="member">
             <legend>{% blocktranslate with number=forloop.counter|add:1 %}Person {{ number }}{% endblocktranslate %}</legend>
             {% include "registration/fields.html" with form=member %}
-            <button type="submit" class="back" name="remove" value="{{ forloop.counter0 }}" formnovalidate>
-              {% translate "Remove person" %}
-            </button>
+            {% if not form_key %}
+              <button type="submit" class="back" name="remove" value="{{ forloop.counter0 }}" formnovalidate>
+                {% translate "Remove person" %}
+              </button>
+            {% endif %}
           </fieldset>
         {% endfor %}
         <button type="submit" class="back add-person" name="add" formnovalidate

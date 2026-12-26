@@ -313,3 +313,36 @@ msgstr "Deine Anmeldung wurde gespeichert."
 
 msgid "Open the personal link in your email before %(deadline)s to enter the draw."
 msgstr "Öffne den persönlichen Link in deiner E-Mail vor dem %(deadline)s Uhr, damit du an der Auslosung teilnimmst."
+
+msgid "Host"
+msgstr "Gastgeber"
+
+msgid "Guest"
+msgstr "Gast"
+
+msgid "Additional guests"
+msgstr "Zusätzliche Gäste"
+
+msgid "Group members"
+msgstr "Gruppenmitglieder"
+
+msgid "Available seats"
+msgstr "Freie Plätze"
+
+msgid "Requested seats"
+msgstr "Angefragte Plätze"
+
+msgid "Edit registration"
+msgstr "Anmeldung bearbeiten"
+
+msgid "Save changes"
+msgstr "Änderungen speichern"
+
+msgid "Your changes have been saved."
+msgstr "Deine Änderungen wurden gespeichert."
+
+msgid "The registration deadline has passed."
+msgstr "Die Anmeldefrist ist abgelaufen."
+
+msgid "Check the group members and try again."
+msgstr "Prüfe die Gruppenmitglieder und versuche es erneut."
