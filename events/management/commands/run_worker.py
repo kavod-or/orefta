@@ -5,10 +5,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.utils import timezone
 
-from events.allocations import apply_draw
 from events.email_delivery import deliver_pending_emails
 from events.models import Event
-from events.worker import complete_deadline, due_deadlines, due_draws
+from events.worker import complete_deadline, due_deadlines, due_draws, process_draw
 
 
 CHECK_INTERVAL_SECONDS = 30
@@ -72,8 +71,8 @@ class Command(BaseCommand):
             )
         self.stdout.write(f"Deadlines due: {completed}")
         for deadline in due_draws(instant):
-            apply_draw(deadline)
-            self.stdout.write(f"Draw complete: event {deadline.event_id}")
+            if process_draw(deadline, instant):
+                self.stdout.write(f"Draw complete: event {deadline.event_id}")
 
         sent = deliver_pending_emails(instant)
         self.stdout.write(f"Emails sent: {sent}")

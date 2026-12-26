@@ -78,6 +78,23 @@ def host_cancellation_message(job):
     return build_message(job, subject, body)
 
 
+def draw_failure_message(job):
+    with translation.override(settings.LANGUAGE_CODE):
+        if job.trigger == EmailJob.DRAW_STOPPED:
+            subject = _("Orefta – Draw stopped for %(title)s")
+            body = _(
+                "The draw failed four times. Please check the error and restart the draw "
+                "manually for event %(event_id)s."
+            )
+        else:
+            subject = _("Orefta – Draw failed for %(title)s")
+            body = _(
+                "The draw for event %(event_id)s failed. Orefta will retry automatically "
+                "using the saved registrations."
+            )
+    return build_message(job, subject % {"title": job.event.title}, body % {"event_id": job.event_id})
+
+
 def build_message(job, subject, body):
     domain = parseaddr(settings.DEFAULT_FROM_EMAIL)[1].split("@")[-1]
     return EmailMessage(
@@ -92,6 +109,8 @@ MESSAGE_BUILDERS = {
     EventPhase.TASK_ALLOCATION: registration_closed_message,
     EmailJob.PERSONAL_LINK: personal_link_message,
     EmailJob.HOST_CANCELLATION: host_cancellation_message,
+    EmailJob.DRAW_FAILED: draw_failure_message,
+    EmailJob.DRAW_STOPPED: draw_failure_message,
 }
 
 

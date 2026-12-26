@@ -17,6 +17,24 @@ msgstr "Zeitzone"
 msgid "Registration deadline"
 msgstr "Anmeldeschluss"
 
+msgid "Draw failed"
+msgstr "Auslosung fehlgeschlagen"
+
+msgid "Draw stopped"
+msgstr "Auslosung gestoppt"
+
+msgid "Orefta – Draw failed for %(title)s"
+msgstr "Orefta – Auslosung für %(title)s fehlgeschlagen"
+
+msgid "The draw for event %(event_id)s failed. Orefta will retry automatically using the saved registrations."
+msgstr "Die Auslosung für Veranstaltung %(event_id)s ist fehlgeschlagen. Orefta versucht es automatisch erneut mit den gespeicherten Anmeldungen."
+
+msgid "Orefta – Draw stopped for %(title)s"
+msgstr "Orefta – Auslosung für %(title)s gestoppt"
+
+msgid "The draw failed four times. Please check the error and restart the draw manually for event %(event_id)s."
+msgstr "Die Auslosung ist viermal fehlgeschlagen. Bitte prüfe den Fehler und starte die Auslosung für Veranstaltung %(event_id)s manuell neu."
+
 msgid "Task deadline"
 msgstr "Frist für die Aufgabenverteilung"
 

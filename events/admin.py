@@ -118,6 +118,10 @@ class FailedEmailAdmin(admin.ModelAdmin):
             return _("Personal link")
         if job.trigger == EmailJob.HOST_CANCELLATION:
             return _("Host cancellation")
+        if job.trigger == EmailJob.DRAW_FAILED:
+            return _("Draw failed")
+        if job.trigger == EmailJob.DRAW_STOPPED:
+            return _("Draw stopped")
         if job.trigger == EventPhase.TASK_ALLOCATION:
             return _("Registration deadline")
         return job.trigger

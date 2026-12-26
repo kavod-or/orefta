@@ -21,7 +21,7 @@ PY
 
 For an existing installation, add `LINK_DELIVERY_KEY` once to `.env` using the same key generation shown above. Keep this key separate from database backups and stable across restarts. Pending personal links require it for delivery.
 
-Set `ADMIN_NOTIFICATION_EMAIL` in `.env` to the address that receives host cancellation alerts. For local testing, use `admin@example.org` with the file backend. The worker sends queued alerts on its next cycle.
+Set `ADMIN_NOTIFICATION_EMAIL` in `.env` to the address that receives host cancellation and draw failure alerts. For local testing, use `admin@example.org` with the file backend. The worker sends queued alerts on its next cycle.
 
 See `.env.example` for the required variable names. Start the services, apply migrations and run checks.
 
@@ -52,6 +52,12 @@ docker compose exec web python manage.py run_worker --at 2027-12-01T18:00:00+01:
 ```
 
 The command reports each event's scheduled phase and records each due transition once, oldest first. A completed transition stays complete even if the date changes. The supplied time also applies to database writes, so use a test database for simulated dates. At registration close the worker freezes the eligible registrations and runs the draw. On restart it resumes draws with a saved registration list and no allocation. It also processes queued emails, including host cancellation alerts.
+
+If a draw fails, the worker alerts the admin and retries after 1, 5 and 15 minutes from each preceding failure. After four failures it sends a second alert and stops retries for that event. Once the error is fixed, use the event ID from the alert to queue a new attempt on the next cycle.
+
+```sh
+docker compose exec web python manage.py retry_draw 123
+```
 
 ## Local admin access
 

@@ -1,12 +1,20 @@
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
 from typing import NamedTuple
 
+from django.conf import settings
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 
+from .allocations import apply_draw
 from .models import (
     CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, Registration,
 )
+
+
+logger = logging.getLogger(__name__)
+DRAW_RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
+MAX_DRAW_ATTEMPTS = len(DRAW_RETRY_DELAYS) + 1
 
 
 class EmailRecipient(NamedTuple):
@@ -31,14 +39,53 @@ def due_deadlines(events, instant):
     return sorted(due)
 
 
-def due_draws(instant):
-    # A worker may have stopped after freezing the list but before saving the allocation.
+def pending_draws():
     return CompletedDeadline.objects.filter(
         phase=EventPhase.TASK_ALLOCATION,
-        scheduled_at__lte=instant,
         registrations_frozen=True,
         allocation__isnull=True,
+    )
+
+
+def due_draws(instant):
+    return pending_draws().filter(
+        Q(next_draw_attempt_at__isnull=True) | Q(next_draw_attempt_at__lte=instant),
+        scheduled_at__lte=instant,
+        draw_failures__lt=MAX_DRAW_ATTEMPTS,
     ).order_by("scheduled_at", "event_id")
+
+
+@transaction.atomic
+def process_draw(deadline, instant):
+    # Recheck eligibility under the lock after another worker may have tried this draw.
+    deadline = due_draws(instant).select_for_update(of=("self",)).filter(pk=deadline.pk).first()
+    if deadline is None:
+        return False
+
+    try:
+        # The inner transaction rolls back assignments and identifiers before we queue an alert.
+        apply_draw(deadline)
+    except Exception as error:
+        logger.error("Draw failed for event %s (%s)", deadline.event_id, type(error).__name__)
+        deadline.draw_failures += 1
+        stopped = deadline.draw_failures == MAX_DRAW_ATTEMPTS
+        deadline.next_draw_attempt_at = (
+            None if stopped else instant + DRAW_RETRY_DELAYS[deadline.draw_failures - 1]
+        )
+        deadline.save(update_fields=["draw_failures", "next_draw_attempt_at"])
+        if deadline.draw_failures == 1 or stopped:
+            EmailJob.objects.create(
+                event_id=deadline.event_id,
+                recipient=settings.ADMIN_NOTIFICATION_EMAIL,
+                trigger=EmailJob.DRAW_STOPPED if stopped else EmailJob.DRAW_FAILED,
+            )
+        return False
+
+    if deadline.draw_failures:
+        deadline.draw_failures = 0
+        deadline.next_draw_attempt_at = None
+        deadline.save(update_fields=["draw_failures", "next_draw_attempt_at"])
+    return True
 
 
 def freeze_registrations(deadline, event):

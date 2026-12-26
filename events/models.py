@@ -266,6 +266,8 @@ class CompletedDeadline(models.Model):
     scheduled_at = models.DateTimeField()
     completed_at = models.DateTimeField(auto_now_add=True)
     registrations_frozen = models.BooleanField(default=False)
+    draw_failures = models.PositiveSmallIntegerField(default=0)
+    next_draw_attempt_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [
@@ -342,6 +344,8 @@ class AssignedPerson(models.Model):
 class EmailJob(models.Model):
     PERSONAL_LINK = "personal_link"
     HOST_CANCELLATION = "host_cancellation"
+    DRAW_FAILED = "draw_failed"
+    DRAW_STOPPED = "draw_stopped"
 
     class Status(models.TextChoices):
         PENDING = "pending"

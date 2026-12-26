@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
+from django.core import mail
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connections, transaction
@@ -18,7 +19,7 @@ from .draw import draw
 from .email_delivery import registration_closed_message
 from .models import (
     Allocation, CompletedDeadline, EmailJob, Event, EventPhase, FrozenRegistration, GroupMember,
-    GuestRegistration, HostRegistration, Registration, Travel,
+    GroupAssignment, GuestRegistration, HostRegistration, Registration, Travel,
 )
 from .worker import EmailRecipient, complete_deadline, due_deadlines, due_draws
 
@@ -301,6 +302,116 @@ class EmailJobTests(TestCase):
         self.assertEqual(EmailJob.objects.count(), 1)
 
 
+@override_settings(ADMIN_NOTIFICATION_EMAIL="organizer@example.org")
+class DrawRetryTests(TestCase):
+    def setUp(self):
+        self.event = create_event()
+        self.start = self.event.registration_deadline
+        self.host = HostRegistration.objects.create(
+            registration=Registration.objects.create(
+                event=self.event, email_confirmed_at=self.start - timedelta(seconds=1),
+            ),
+            capacity=2,
+        )
+        guest = GuestRegistration.objects.create(
+            registration=Registration.objects.create(
+                event=self.event, email_confirmed_at=self.start - timedelta(seconds=1),
+            ),
+        )
+        GroupMember.objects.create(guest=guest, first_name="Ada", last_name="Meyer")
+
+    def run_at(self, instant):
+        call_command("run_worker", "--at", instant.isoformat(), stdout=StringIO())
+
+    def test_write_failure_alerts_admin_and_retry_uses_the_frozen_inputs(self):
+        with patch("events.allocations.assign_identifiers", side_effect=DatabaseError("private")):
+            with self.assertLogs("events.worker", level="ERROR") as logs:
+                self.run_at(self.start)
+        self.assertNotIn("private", logs.output[0])
+        self.assertFalse(Allocation.objects.exists())
+        self.assertFalse(GroupAssignment.objects.exists())
+        message, = mail.outbox
+        self.assertEqual(message.to, ["organizer@example.org"])
+        self.assertEqual(message.subject, "Orefta – Auslosung für Christmas 2027 fehlgeschlagen")
+        self.assertIn("automatisch erneut", message.body)
+        self.assertNotIn("private", message.body)
+        self.assertEqual(EmailJob.objects.get().status, EmailJob.Status.SENT)
+
+        self.host.capacity = 1
+        self.host.save()
+        self.run_at(self.start + timedelta(seconds=59))
+        self.assertFalse(Allocation.objects.exists())
+        self.run_at(self.start + timedelta(minutes=1))
+        self.run_at(self.start + timedelta(minutes=2))
+        assignment = Allocation.objects.get().assignments.get()
+        self.assertEqual(assignment.host.registration, self.host.registration)
+        self.assertEqual(assignment.identifier, "A")
+        self.assertEqual(assignment.people.count(), 2)
+        self.assertEqual(len(mail.outbox), 1)
+        deadline = CompletedDeadline.objects.get()
+        self.assertEqual(deadline.draw_failures, 0)
+        self.assertIsNone(deadline.next_draw_attempt_at)
+
+    def test_stop_after_four_failures_and_restart_only_the_selected_event(self):
+        other = create_event()
+        instant = self.start
+        with patch("events.allocations.draw", side_effect=RuntimeError) as solver:
+            with self.assertLogs("events.worker", level="ERROR"):
+                self.run_at(instant)
+                for delay in (1, 5, 15):
+                    instant += timedelta(minutes=delay)
+                    self.run_at(instant - timedelta(seconds=1))
+                    deadline = CompletedDeadline.objects.get(event=self.event)
+                    self.assertEqual(deadline.next_draw_attempt_at, instant)
+                    self.run_at(instant)
+            self.run_at(instant + timedelta(hours=1))
+            self.assertEqual(solver.call_count, 8)
+
+        self.assertFalse(Allocation.objects.exists())
+        self.assertEqual(len(mail.outbox), 4)
+        for event in (self.event, other):
+            jobs = EmailJob.objects.filter(event=event).order_by("pk")
+            self.assertEqual(
+                list(jobs.values_list("trigger", flat=True)),
+                [EmailJob.DRAW_FAILED, EmailJob.DRAW_STOPPED],
+            )
+            self.assertEqual(CompletedDeadline.objects.get(event=event).draw_failures, 4)
+        self.assertIn("viermal fehlgeschlagen", mail.outbox[-1].body)
+        self.assertIn("manuell neu", mail.outbox[-1].body)
+
+        call_command("retry_draw", self.event.pk, stdout=StringIO())
+        self.run_at(instant + timedelta(hours=1))
+        self.assertEqual(Allocation.objects.get().deadline.event, self.event)
+        with self.assertRaises(CommandError):
+            call_command("retry_draw", self.event.pk, stdout=StringIO())
+
+    def test_failure_does_not_block_another_event_or_duplicate_the_first_alert(self):
+        other = create_event()
+        empty_result = draw({}, {}, offered_seats={}, requested_seats={})
+        with patch("events.allocations.draw", side_effect=[RuntimeError, empty_result]):
+            with self.assertLogs("events.worker", level="ERROR"):
+                self.run_at(self.start)
+        self.assertEqual(Allocation.objects.get().deadline.event, other)
+        self.assertEqual(EmailJob.objects.get().event, self.event)
+        self.run_at(self.start)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_alert_write_failure_rolls_back_retry_state(self):
+        with (
+            patch("events.allocations.draw", side_effect=RuntimeError),
+            patch.object(EmailJob.objects, "create", side_effect=DatabaseError),
+            self.assertLogs("events.worker", level="ERROR"),
+            self.assertRaises(DatabaseError),
+        ):
+            self.run_at(self.start)
+        deadline = CompletedDeadline.objects.get()
+        self.assertEqual(deadline.draw_failures, 0)
+        self.assertIsNone(deadline.next_draw_attempt_at)
+        self.assertFalse(Allocation.objects.exists())
+        self.run_at(self.start)
+        self.assertEqual(Allocation.objects.count(), 1)
+
+
 class WorkerLoopTests(TransactionTestCase):
     def test_restart_preserves_allocation_and_identifiers_without_rerunning_solver(self):
         event = create_event()
@@ -448,8 +559,7 @@ class ConcurrentConfirmationTests(TransactionTestCase):
 
 
 class ConcurrentWorkerTests(TransactionTestCase):
-    def test_two_workers_selecting_the_same_draw_run_the_solver_once(self):
-        event = create_event()
+    def run_competing_workers(self, event):
         selected = Barrier(2)
 
         def select_draws(instant):
@@ -459,22 +569,39 @@ class ConcurrentWorkerTests(TransactionTestCase):
 
         def run_worker():
             try:
-                call_command("run_worker", "--at", event.registration_deadline.isoformat(),
-                             stdout=StringIO())
+                call_command(
+                    "run_worker", "--at", event.registration_deadline.isoformat(), stdout=StringIO(),
+                )
             finally:
                 connections.close_all()
 
         with (
             patch("events.management.commands.run_worker.due_draws", side_effect=select_draws),
-            patch("events.allocations.draw", wraps=draw) as solver,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             workers = [pool.submit(run_worker) for _ in range(2)]
             for worker in workers:
                 worker.result(timeout=15)
 
+    def test_two_workers_selecting_the_same_draw_run_the_solver_once(self):
+        event = create_event()
+        with patch("events.allocations.draw", wraps=draw) as solver:
+            self.run_competing_workers(event)
         solver.assert_called_once()
         self.assertEqual(Allocation.objects.get().deadline.event, event)
+
+    def test_two_workers_record_one_failure_and_one_alert(self):
+        event = create_event()
+        with (
+            patch("events.allocations.draw", side_effect=RuntimeError) as solver,
+            self.assertLogs("events.worker", level="ERROR"),
+            override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"),
+        ):
+            self.run_competing_workers(event)
+        solver.assert_called_once()
+        self.assertEqual(CompletedDeadline.objects.get().draw_failures, 1)
+        self.assertEqual(EmailJob.objects.get().trigger, EmailJob.DRAW_FAILED)
+        self.assertEqual(len(mail.outbox), 1)
 
     def test_two_workers_complete_the_same_deadline_only_once(self):
         event = create_event()
