@@ -26,7 +26,7 @@
             {% for member in members %}
               <li>
                 {{ member.first_name }} {{ member.last_name }}
-                {% if can_remove_member %}
+                {% if editable %}
                   <form method="post" action="{% url 'cancel_member' %}">
                     {% csrf_token %}
                     <button class="back" type="submit" name="member" value="{{ member.pk }}"

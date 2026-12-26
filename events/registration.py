@@ -13,8 +13,8 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .access import COOKIE_NAME, invalid_link, participant_link
-from .models import EmailJob, Event, GroupMember, PersonalLink, Registration, Travel
-from .signup import ContactForm, GuestForm, VenueForm, local_date
+from .models import EmailJob, Event, GroupMember, PersonalLink, Registration
+from .signup import ContactForm, GuestForm, TravelForm, VenueForm, local_date
 
 
 def registration_details(registration):
@@ -23,11 +23,6 @@ def registration_details(registration):
     if host and guest:
         return None, None
     return host, guest
-
-
-def can_remove_member(guest):
-    # A ride request or offer needs joint confirmation of the seats and removal.
-    return guest is not None and guest.travel in (None, Travel.INDEPENDENT)
 
 
 @never_cache
@@ -41,7 +36,6 @@ def registration_page(request):
     event = registration.event
     host, guest = registration_details(registration)
     cutoff = event.registration_cutoff()
-    editable = registration.is_open_for_changes(cutoff)
     return render(request, "registration.html", {
         "event": event,
         "host": host,
@@ -50,8 +44,7 @@ def registration_page(request):
         "members": guest.members.order_by("pk") if guest else [],
         "deadline": local_date(event, cutoff),
         "cancelled": registration.cancelled_at is not None,
-        "editable": editable,
-        "can_remove_member": editable and can_remove_member(guest),
+        "editable": registration.is_open_for_changes(cutoff),
     })
 
 
@@ -202,19 +195,27 @@ def cancel_registration(request):
 
 
 @transaction.atomic
-def remove_member(link, member):
+def remove_member(link, member, remaining, travel):
     registration = lock_open_registration(link)
     if not registration:
         return False
     _host, guest = registration_details(registration)
-    if not can_remove_member(guest):
+    if not guest or guest.guest_count - 1 != remaining:
+        return False
+    previous = link.registration.guestregistration
+    if guest.travel != previous.travel or guest.seats != previous.seats:
         return False
 
     # Match the exact person shown on the confirmation page, even after a concurrent edit.
     deleted, _counts = guest.members.filter(
         pk=member.pk, first_name=member.first_name, last_name=member.last_name,
     ).delete()
-    return bool(deleted)
+    if not deleted:
+        return False
+    if travel:
+        guest.seats = travel.cleaned_data[travel.seat_field]
+        guest.save(update_fields=["seats"])
+    return True
 
 
 @never_cache
@@ -227,7 +228,7 @@ def cancel_member(request):
 
     registration = link.registration
     _host, guest = registration_details(registration)
-    if not registration.is_open_for_changes() or not can_remove_member(guest):
+    if not guest or not registration.is_open_for_changes():
         return redirect("registration")
 
     choice = forms.ModelChoiceField(queryset=guest.members.all())
@@ -236,21 +237,28 @@ def cancel_member(request):
     except ValidationError:
         return invalid_link(request)
 
-    # Bind approval to the selected member and session, never to a row position.
+    # Confirm the same member, group size and travel details that were displayed.
+    remaining = guest.guest_count - 1
     confirmation = salted_hmac(
         "registration.cancel_member",
-        f"{request.COOKIES[COOKIE_NAME]}:{member.pk}:{member.first_name}:{member.last_name}",
+        f"{request.COOKIES[COOKIE_NAME]}:{member.pk}:{member.first_name}:{member.last_name}:"
+        f"{remaining}:{guest.travel}:{guest.seats}",
     ).hexdigest()
-    if "confirm" not in request.POST:
-        return render(request, "registration/cancel.html", {
-            "event": registration.event,
-            "heading": _("Cancel participation"),
-            "member": member,
-            "confirmation": confirmation,
-        })
-
-    if not constant_time_compare(request.POST["confirm"], confirmation):
+    confirming = "confirm" in request.POST
+    if confirming and not constant_time_compare(request.POST["confirm"], confirmation):
         return invalid_link(request)
-    if remove_member(link, member):
-        messages.success(request, _("The group member has been removed."))
-    return redirect("registration")
+
+    travel = TravelForm.for_removal(guest, remaining, request.POST if confirming else None)
+    if confirming and (travel is None or travel.is_valid()):
+        if remove_member(link, member, remaining, travel):
+            messages.success(request, _("The group member has been removed."))
+        return redirect("registration")
+
+    return render(request, "registration/cancel.html", {
+        "event": registration.event,
+        "heading": _("Cancel participation"),
+        "member": member,
+        "confirmation": confirmation,
+        "remaining": remaining,
+        "seat": travel[travel.seat_field] if travel else None,
+    })

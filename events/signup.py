@@ -37,6 +37,8 @@ class ContactForm(NameForm):
 
 
 class TravelForm(forms.Form):
+    seat_fields = {Travel.OFFER: "offered_seats", Travel.REQUEST: "requested_seats"}
+
     travel = forms.ChoiceField(
         choices=Travel.choices, widget=forms.RadioSelect, label=_("How will you travel?")
     )
@@ -53,9 +55,7 @@ class TravelForm(forms.Form):
     def __init__(self, post, *, editing, guest_count, guest=None):
         self.guest_count = guest_count
         travel = guest.travel if guest is not None and not post else post.get("travel")
-        self.seat_field = {
-            Travel.OFFER: "offered_seats", Travel.REQUEST: "requested_seats",
-        }.get(travel)
+        self.seat_field = self.seat_fields.get(travel)
         values = {"travel": travel}
         if self.seat_field:
             values[self.seat_field] = post.get(self.seat_field) if post else guest.seats
@@ -64,6 +64,23 @@ class TravelForm(forms.Form):
             field = self.fields[name]
             field.error_messages["invalid"] = _("Enter a whole number of at least 1.")
             field.error_messages["min_value"] = field.error_messages["invalid"]
+
+    @classmethod
+    def for_removal(cls, guest, remaining, post):
+        field = cls.seat_fields.get(guest.travel)
+        if not field:
+            return None
+
+        # The saved travel choice determines which count can be confirmed.
+        if post is not None:
+            seats = post.get(field)
+        elif guest.travel == Travel.REQUEST:
+            seats = min(guest.seats, remaining)
+        else:
+            seats = guest.seats
+        return cls(
+            {"travel": guest.travel, field: seats}, editing=post is None, guest_count=remaining,
+        )
 
     def clean(self):
         data = super().clean()

@@ -394,3 +394,8 @@ msgstr "Die Person wurde abgemeldet."
 
 msgid "Cancel participation"
 msgstr "Person abmelden"
+
+msgid "One person will remain in the group."
+msgid_plural "%(count)s people will remain in the group."
+msgstr[0] "Eine Person bleibt angemeldet."
+msgstr[1] "%(count)s Personen bleiben angemeldet."

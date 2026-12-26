@@ -488,11 +488,129 @@ class MemberCancellationTests(RegistrationTestCase):
             self.group.travel = travel
             self.group.seats = seats
             self.group.save()
-            self.assertNotContains(self.client.get(self.summary), 'name="member"')
-            self.assertRedirects(self.client.post(self.cancel, data), self.summary)
+            self.assertEqual(self.client.post(self.cancel, data).status_code, 403)
             self.group.refresh_from_db()
             self.assertEqual(self.group.guest_count, 4)
             self.assertEqual(self.group.seats, seats)
+
+    def test_request_for_four_suggests_three_and_saves_with_removal(self):
+        self.group.travel = Travel.REQUEST
+        self.group.seats = 4
+        self.group.save()
+        self.assertContains(self.client.get(self.summary), 'name="member"', count=3)
+        page = self.client.post(self.cancel, {"member": self.second.pk})
+        self.assertContains(page, "3 Personen bleiben angemeldet.")
+        self.assertContains(page, "Wie viele Personen brauchen einen Platz?")
+        self.assertContains(page, 'name="requested_seats"')
+        self.assertContains(page, 'value="3"')
+        self.assertNotContains(page, 'name="offered_seats"')
+        self.assertNotContains(page, 'name="travel"')
+        self.assertContains(page, f'href="{self.summary}"')
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (4, 4))
+
+        response = self.client.post(self.cancel, {
+            "member": self.second.pk, "confirm": page.context["confirmation"],
+            "requested_seats": 3,
+        })
+        self.assertRedirects(response, self.summary)
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (3, 3))
+        self.assertEqual(self.group.travel, Travel.REQUEST)
+        self.assertCountEqual(self.group.members.all(), [self.first, self.third])
+        self.assertTrue(Registration.objects.eligible_for_draw(self.event).exists())
+        self.assertContains(self.client.get(self.summary), "Angefragte Plätze – 3")
+
+    def test_smaller_request_keeps_current_suggestion_and_can_be_reduced(self):
+        self.group.travel = Travel.REQUEST
+        self.group.seats = 2
+        self.group.save()
+        page = self.client.post(self.cancel, {"member": self.first.pk})
+        self.assertEqual(page.context["seat"].value(), 2)
+        data = {"member": self.first.pk, "confirm": page.context["confirmation"]}
+        self.assertRedirects(self.client.post(self.cancel, {
+            **data, "requested_seats": 1, "travel": "offer", "offered_seats": 6,
+        }), self.summary)
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.travel, Travel.REQUEST)
+        self.assertEqual((self.group.guest_count, self.group.seats), (3, 1))
+
+    def test_offer_shows_current_count_and_allows_more_seats_than_group_size(self):
+        self.group.travel = Travel.OFFER
+        self.group.seats = 2
+        self.group.save()
+        page = self.client.post(self.cancel, {"member": self.second.pk})
+        self.assertContains(page, "Wie viele Plätze sind zusätzlich zu deiner eigenen Gruppe frei?")
+        self.assertContains(page, 'name="offered_seats"')
+        self.assertEqual(page.context["seat"].value(), 2)
+        self.assertNotContains(page, 'name="requested_seats"')
+        self.assertRedirects(self.client.post(self.cancel, {
+            "member": self.second.pk, "confirm": page.context["confirmation"],
+            "offered_seats": 4,
+        }), self.summary)
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (3, 4))
+        self.assertEqual(self.group.travel, Travel.OFFER)
+        self.assertContains(self.client.get(self.summary), "Freie Plätze – 4")
+
+    def test_invalid_or_missing_count_preserves_member_and_previous_seats(self):
+        for travel, field in ((Travel.REQUEST, "requested_seats"), (Travel.OFFER, "offered_seats")):
+            self.group.travel = travel
+            self.group.seats = 4
+            self.group.save()
+            data = self.confirmation(self.second)
+            for value in (None, "", "0", "-1", "1.5", "abc"):
+                with self.subTest(travel=travel, value=value):
+                    post = data if value is None else {**data, field: value}
+                    response = self.client.post(self.cancel, post)
+                    self.assertContains(response, 'aria-invalid="true"')
+                    self.assertContains(response, "Tom Meyer")
+                    self.group.refresh_from_db()
+                    self.assertEqual((self.group.guest_count, self.group.seats), (4, 4))
+            if travel == Travel.REQUEST:
+                response = self.client.post(self.cancel, {**data, field: 4})
+                self.assertContains(response, "Du kannst höchstens so viele Plätze anfragen")
+                self.assertEqual(response.context["seat"].value(), "4")
+                self.assertEqual(self.group.guest_count, 4)
+
+    def test_changed_offer_requires_fresh_confirmation(self):
+        self.group.travel = Travel.OFFER
+        self.group.seats = 2
+        self.group.save()
+        data = self.confirmation(self.second)
+        self.group.seats = 3
+        self.group.save(update_fields=["seats"])
+        response = self.client.post(self.cancel, {**data, "offered_seats": 2})
+        self.assertEqual(response.status_code, 403)
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (4, 3))
+
+    def test_failed_seat_write_rolls_back_member_removal(self):
+        self.group.travel = Travel.REQUEST
+        self.group.seats = 4
+        self.group.save()
+        data = self.confirmation(self.second)
+        with patch.object(GuestRegistration, "save", side_effect=DatabaseError):
+            with self.assertRaises(DatabaseError):
+                self.client.post(self.cancel, {**data, "requested_seats": 3})
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (4, 4))
+        self.assertTrue(self.group.members.filter(pk=self.second.pk).exists())
+
+    def test_last_member_leaves_one_requested_seat_for_contact(self):
+        self.group.members.exclude(pk=self.first.pk).delete()
+        self.group.travel = Travel.REQUEST
+        self.group.seats = 2
+        self.group.save()
+        page = self.client.post(self.cancel, {"member": self.first.pk})
+        self.assertContains(page, "Eine Person bleibt angemeldet.")
+        self.assertEqual(page.context["seat"].value(), 1)
+        self.assertRedirects(self.client.post(self.cancel, {
+            "member": self.first.pk, "confirm": page.context["confirmation"],
+            "requested_seats": 1,
+        }), self.summary)
+        self.group.refresh_from_db()
+        self.assertEqual((self.group.guest_count, self.group.seats), (1, 1))
 
     def test_changed_name_requires_a_new_confirmation(self):
         data = self.confirmation(self.first)

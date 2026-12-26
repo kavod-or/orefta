@@ -8,7 +8,9 @@
   <p>{{ event.title }}</p>
   {% if member %}
     <p>{% blocktranslate with first_name=member.first_name last_name=member.last_name %}Do you want to remove {{ first_name }} {{ last_name }} from the group?{% endblocktranslate %}</p>
-    <p>{% translate "The rest of the group stays registered." %}</p>
+    {% if not seat %}
+      <p>{% translate "The rest of the group stays registered." %}</p>
+    {% endif %}
   {% elif host %}
     <p>{% translate "Do you want to cancel your registration as a host? The organizer will be notified." %}</p>
   {% elif group %}
@@ -22,6 +24,14 @@
   <form method="post">
     {% csrf_token %}
     {% if member %}<input type="hidden" name="member" value="{{ member.pk }}">{% endif %}
+    {% if seat %}
+      <p>{% blocktranslate count count=remaining %}One person will remain in the group.{% plural %}{{ count }} people will remain in the group.{% endblocktranslate %}</p>
+      <div class="field">
+        {{ seat.label_tag }}
+        {{ seat }}
+        {{ seat.errors }}
+      </div>
+    {% endif %}
     <button class="button" type="submit" name="confirm" value="{{ confirmation }}">
       {% translate "Confirm cancellation" %}
     </button>
